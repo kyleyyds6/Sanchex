@@ -1,6 +1,7 @@
 from typing import Any
 
 from agent import agent_loop, latest_response_text
+from context import ConversationContext
 from tools import TOOL_HANDLERS, TOOLS
 
 
@@ -22,8 +23,12 @@ def _text_response(messages: list[dict[str, Any]]) -> str:
     return text if text is not None else "(subagent returned no textual response)"
 
 
-def run_subagent_task(task: str) -> str:
-    """运行一个不可递归的子代理任务，并返回其文本响应。"""
+def run_subagent_task(
+    task: str,
+    *,
+    context: ConversationContext | None = None,
+) -> str:
+    """运行不可递归的子代理；上下文仅在调用方显式传入时启用。"""
     task = task.strip()
     if not task:
         return "Error: task must be a non-empty string"
@@ -35,5 +40,6 @@ def run_subagent_task(task: str) -> str:
         handlers=SUBAGENT_HANDLERS,
         system=SUBAGENT_SYSTEM,
         agent_name="subagent",
+        context=context,
     )
     return _text_response(messages)

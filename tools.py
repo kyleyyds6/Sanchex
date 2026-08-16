@@ -3,9 +3,11 @@ import json
 import subprocess
 
 from config import WORKDIR
+from context import bound_tool_output
 from hooks import current_agent_name
 from skills import load_skill
 from state import CURRENT_TODOS
+
 
 def run_bash(command: str) -> str:
     """在 ``WORKDIR`` 中运行 Shell 命令，并返回截断后的合并输出。"""
@@ -13,7 +15,7 @@ def run_bash(command: str) -> str:
         r = subprocess.run(command, shell=True, cwd=WORKDIR,
                            capture_output=True, text=True, timeout=120)
         out = (r.stdout + r.stderr).strip()
-        return out[:50000] if out else "(no output)"
+        return bound_tool_output(out, source="bash") if out else "(no output)"
     except subprocess.TimeoutExpired:
         return "Error: Timeout (120s)"
 
@@ -25,7 +27,7 @@ def run_read(path: str, limit: int | None = None) -> str:
         lines = file_path.read_text().splitlines()
         if limit and limit < len(lines):
             lines = lines[:limit] + [f"... ({len(lines) - limit} more lines)"]
-        return "\n".join(lines)
+        return bound_tool_output("\n".join(lines), source="read_file")
     except Exception as e:
         return f"Error: {e}"
 
@@ -62,9 +64,10 @@ def run_glob(pattern: str) -> str:
         for match in g.glob(pattern, root_dir=WORKDIR):
             if (WORKDIR / match).resolve().is_relative_to(WORKDIR):
                 results.append(match)
-        return "\n".join(results) if results else "(no matches)"
+        return bound_tool_output("\n".join(results), source="glob") if results else "(no matches)"
     except Exception as e:
         return f"Error: {e}"
+
 
 def _normalize_todos(todos):
     """解析并校验待办项，返回 ``(todos, error)``。"""
@@ -86,6 +89,7 @@ def _normalize_todos(todos):
         if t["status"] not in ("pending", "in_progress", "completed"):
             return None, f"Error: todos[{i}] has invalid status '{t['status']}'"
     return todos, None
+
 
 def run_todo_write(todos: list) -> str:
     """校验、替换并显示当前代理的待办列表。"""
@@ -115,6 +119,7 @@ def run_subagent(task: str) -> str:
 def run_load_skill(name: str) -> str:
     """加载并返回指定技能的完整说明。"""
     return load_skill(name)
+
 
 TOOLS = [
     {"name": "bash", "description": "Run a shell command.",

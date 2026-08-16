@@ -10,6 +10,7 @@ import config
 import hooks
 import main
 import subagent
+from context import SESSION_CONTEXT_MARKER, ContextBudget, ConversationContext
 
 
 def tool_block(tool_id, name, inputs):
@@ -129,6 +130,66 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(agent.latest_response_text(messages), "done")
         self.assertEqual(audit_log[0]["code"], "ok")
         self.assertEqual(audit_log[0]["phases"][-1], "returned")
+
+    def test_context_bounds_tool_result_and_injects_file_event(self):
+        read_tools = [{
+            "name": "read_file",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        }]
+        context = ConversationContext(
+            budget=ContextBudget(
+                max_chars=2_000,
+                max_tool_output_chars=80,
+                max_summary_chars=300,
+            )
+        )
+
+        fake, messages = self.run_loop(
+            [
+                response(
+                    [tool_block("t1", "read_file", {"path": "notes.txt"})],
+                    "tool_use",
+                ),
+                response([text_block("done")], "end_turn"),
+            ],
+            tools=read_tools,
+            handlers={"read_file": lambda path: "start-" + ("x" * 200) + "-end"},
+            context=context,
+        )
+
+        result = self.result_blocks(messages)[0]
+        second_request = repr(fake.messages.calls[1]["messages"])
+
+        self.assertLessEqual(len(result["content"]), 80)
+        self.assertIn("[truncated source=read_file", result["content"])
+        self.assertEqual(messages[0], {"role": "user", "content": "hello"})
+        self.assertIn(SESSION_CONTEXT_MARKER, second_request)
+        self.assertIn("Recent file operations", second_request)
+        self.assertIn("notes.txt", second_request)
+        self.assertEqual(context.file_events[0]["status"], "truncated")
+
+    def test_context_keeps_failure_envelope_structured(self):
+        context = ConversationContext(
+            budget=ContextBudget(max_chars=500, max_tool_output_chars=40)
+        )
+
+        _, messages = self.run_loop(
+            [
+                response([tool_block("bad-1", "missing", {})], "tool_use"),
+                response([text_block("done")], "end_turn"),
+            ],
+            context=context,
+        )
+
+        result = self.result_blocks(messages)[0]
+        payload = self.payload(result)
+        self.assertTrue(result["is_error"])
+        self.assertEqual(payload["code"], "unknown_tool")
+        self.assertEqual(payload["message"], "Tool is not registered")
 
     def test_unknown_tool_and_missing_handler_are_distinct(self):
         hooks.HOOKS["PreToolUse"].append(lambda block: self.fail("pre hook must not run"))

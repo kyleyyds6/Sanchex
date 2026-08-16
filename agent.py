@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import config
+from context import ConversationContext
 from hooks import (
     HookBlock,
     agent_context,
@@ -229,6 +230,7 @@ class _ExecutionState:
         tools: list[dict[str, Any]],
         handlers: Mapping[str, Callable[..., str]],
         audit_log: list[dict[str, Any]] | None,
+        context: ConversationContext | None,
     ) -> None:
         self.schemas = {
             tool["name"]: tool.get("input_schema", {})
@@ -237,6 +239,7 @@ class _ExecutionState:
         }
         self.handlers = handlers
         self.audit_log = audit_log
+        self.context = context
         self.seen_ids: set[str] = set()
         self.attempts: dict[tuple[str, str], tuple[int, bool]] = {}
 
@@ -309,6 +312,11 @@ class _ExecutionState:
                     decision="aborted",
                     code=failure.code,
                     retryable=False,
+                    output_size=0,
+                )
+                self._record_context_event(
+                    block,
+                    status=failure.code,
                     output_size=0,
                 )
                 continue
@@ -514,6 +522,11 @@ class _ExecutionState:
             )
 
         self._remember_attempt(signature, attempt_number, False)
+        visible_output = (
+            self.context.bound_tool_output(tool, output)
+            if self.context is not None
+            else output
+        )
         phases.append("returned")
         self._audit(
             iteration=iteration,
@@ -526,10 +539,19 @@ class _ExecutionState:
             retryable=False,
             output_size=len(output),
         )
+        self._record_context_event(
+            block,
+            status="ok",
+            output_size=len(output),
+            truncated=(
+                visible_output != output
+                or "[truncated source=" in output
+            ),
+        )
         return ({
             "type": "tool_result",
             "tool_use_id": tool_use_id,
-            "content": output,
+            "content": visible_output,
         }, None)
 
     def _failed(
@@ -561,7 +583,30 @@ class _ExecutionState:
             retryable=failure.retryable,
             output_size=output_size,
         )
+        self._record_context_event(
+            block,
+            status=failure.code,
+            output_size=output_size,
+        )
         return _failure_tool_result(failure), failure
+
+    def _record_context_event(
+        self,
+        block: object,
+        *,
+        status: str,
+        output_size: int,
+        truncated: bool = False,
+    ) -> None:
+        if self.context is None:
+            return
+        self.context.record_tool_event(
+            _block_name(block),
+            _block_value(block, "input"),
+            status=status,
+            output_size=output_size,
+            truncated=truncated,
+        )
 
     def _remember_attempt(
         self,
@@ -583,6 +628,7 @@ def agent_loop(
     agent_name: str = "main",
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
     audit_log: list[dict[str, Any]] | None = None,
+    context: ConversationContext | None = None,
 ) -> list[dict[str, Any]]:
     """运行代理，直到它产生非工具响应或达到迭代预算。"""
     if (
@@ -608,6 +654,7 @@ def agent_loop(
             max_tokens=max_tokens,
             max_iterations=max_iterations,
             audit_log=audit_log,
+            context=context,
         )
 
 
@@ -621,9 +668,10 @@ def _agent_loop(
     max_tokens: int,
     max_iterations: int,
     audit_log: list[dict[str, Any]] | None,
+    context: ConversationContext | None,
 ) -> list[dict[str, Any]]:
     """驱动模型响应和工具调用，直到收到最终响应或达到预算。"""
-    state = _ExecutionState(tools, handlers, audit_log)
+    state = _ExecutionState(tools, handlers, audit_log, context)
     iteration = 0
 
     while True:
@@ -653,10 +701,18 @@ def _agent_loop(
             return messages
 
         iteration += 1
+        if context is None:
+            request_system = system
+            request_messages = messages
+        else:
+            request = context.build_request(system, messages)
+            request_system = request.system
+            request_messages = request.messages
+
         response = config.client.messages.create(
             model=model,
-            system=system,
-            messages=messages,
+            system=request_system,
+            messages=request_messages,
             tools=tools,
             max_tokens=max_tokens,
         )

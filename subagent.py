@@ -1,6 +1,6 @@
 from typing import Any
 
-from agent import agent_loop
+from agent import agent_loop, latest_response_text
 from tools import TOOL_HANDLERS, TOOLS
 
 
@@ -18,17 +18,8 @@ SUBAGENT_HANDLERS = {
 
 def _text_response(messages: list[dict[str, Any]]) -> str:
     """从消息历史中提取最新的助手文本块。"""
-    for message in reversed(messages):
-        if message.get("role") != "assistant":
-            continue
-        text_blocks = [
-            block.text
-            for block in message.get("content", [])
-            if getattr(block, "type", None) == "text"
-        ]
-        if text_blocks:
-            return "\n".join(text_blocks)
-    return "(subagent returned no textual response)"
+    text = latest_response_text(messages)
+    return text if text is not None else "(subagent returned no textual response)"
 
 
 def run_subagent_task(task: str) -> str:

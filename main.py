@@ -9,9 +9,16 @@ try:
 except ImportError:
     pass
 
-from agent import agent_loop
+from agent import agent_loop, latest_response_text
 from hooks import trigger_hooks
 from tools import TOOLS, TOOL_HANDLERS
+
+
+def _print_latest_response(messages: list[dict]) -> None:
+    """打印最终助手文本或循环终止提示。"""
+    text = latest_response_text(messages)
+    if text:
+        print(text)
 
 
 if __name__ == "__main__":
@@ -29,7 +36,5 @@ if __name__ == "__main__":
         trigger_hooks("UserPromptSubmit", query)
         history.append({"role": "user", "content": query})
         agent_loop(history, tools=TOOLS, handlers=TOOL_HANDLERS, agent_name="main")
-        for block in history[-1]["content"]:
-            if getattr(block, "type", None) == "text":
-                print(block.text)
+        _print_latest_response(history)
         print()

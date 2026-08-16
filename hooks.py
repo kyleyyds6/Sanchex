@@ -1,10 +1,24 @@
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 
 from config import WORKDIR
 
 
 _AGENT_NAME = ContextVar("agent_name", default="MAIN")
+
+
+@dataclass(frozen=True)
+class HookBlock:
+    """描述阻止工具调用的结构化 hook 决策。"""
+
+    code: str
+    message: str
+    retryable: bool = False
+
+    def __str__(self) -> str:
+        return self.message
 
 
 def current_agent_name() -> str:
@@ -53,46 +67,66 @@ def run_setup_hooks() -> None:
     _SETUP_COMPLETE = True
 
 
+def _block_value(block, name: str, default=None):
+    if isinstance(block, Mapping):
+        return block.get(name, default)
+    return getattr(block, name, default)
+
+
 DENY_LIST = ["rm -rf /", "sudo", "shutdown", "reboot", "mkfs", "dd if="]
 DESTRUCTIVE = ["rm ", "> /etc/", "chmod 777"]
 
 
 def permission_hook(block):
     """拦截禁用命令，并确认破坏性操作或工作区外的访问。"""
-    if block.name == "bash":
+    block_name = _block_value(block, "name", "")
+    block_input = _block_value(block, "input", {})
+    if not isinstance(block_input, Mapping):
+        block_input = {}
+
+    if block_name == "bash":
+        command = block_input.get("command", "")
+        if not isinstance(command, str):
+            command = ""
         for pattern in DENY_LIST:
-            if pattern in block.input.get("command", ""):
+            if pattern in command:
                 print(f"\n\033[31m[{current_agent_name()}][blocked] '{pattern}'\033[0m")
-                return "Permission denied by deny list"
+                return HookBlock("command_blocked", "Permission denied by deny list")
         for kw in DESTRUCTIVE:
-            if kw in block.input.get("command", ""):
+            if kw in command:
                 print(f"\n\033[33m[{current_agent_name()}][permission] Potentially destructive command\033[0m")
-                print(f"   Tool: {block.name}({block.input})")
+                print(f"   Tool: {block_name}({block_input})")
                 choice = input("   Allow? [y/N] ").strip().lower()
                 if choice not in ("y", "yes"):
-                    return "Permission denied by user"
-    if block.name in ("read_file", "write_file", "edit_file"):
-        path = block.input.get("path", "")
+                    return HookBlock("user_rejected", "Permission denied by user")
+    if block_name in ("read_file", "write_file", "edit_file"):
+        path = block_input.get("path", "")
+        if not isinstance(path, str):
+            return None
         if not (WORKDIR / path).resolve().is_relative_to(WORKDIR):
             print(f"\n\033[33m[{current_agent_name()}][permission] Access outside workspace\033[0m")
-            print(f"   Tool: {block.name}({block.input})")
+            print(f"   Tool: {block_name}({block_input})")
             choice = input("   Allow? [y/N] ").strip().lower()
             if choice not in ("y", "yes"):
-                return "Permission denied by user"
+                return HookBlock("user_rejected", "Permission denied by user")
     return None
 
 
 def log_hook(block):
     """PreToolUse：记录每一次工具调用。"""
-    args_preview = str(list(block.input.values())[:2])[:60]
-    print(f"\033[90m[HOOK][{current_agent_name()}] {block.name}({args_preview})\033[0m")
+    block_name = _block_value(block, "name", "")
+    block_input = _block_value(block, "input", {})
+    values = block_input.values() if isinstance(block_input, Mapping) else []
+    args_preview = str(list(values)[:2])[:60]
+    print(f"\033[90m[HOOK][{current_agent_name()}] {block_name}({args_preview})\033[0m")
     return None
 
 
 def large_output_hook(block, output):
     """PostToolUse：在工具输出过大时发出警告。"""
     if len(str(output)) > 100000:
-        print(f"\033[33m[HOOK][{current_agent_name()}] Large output from {block.name}: {len(str(output))} chars\033[0m")
+        block_name = _block_value(block, "name", "")
+        print(f"\033[33m[HOOK][{current_agent_name()}] Large output from {block_name}: {len(str(output))} chars\033[0m")
     return None
 
 

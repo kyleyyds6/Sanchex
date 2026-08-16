@@ -1,0 +1,174 @@
+import ast
+import json
+import subprocess
+
+from config import WORKDIR
+from hooks import current_agent_name
+from skills import load_skill
+from state import CURRENT_TODOS
+
+def run_bash(command: str) -> str:
+    """在 ``WORKDIR`` 中运行 Shell 命令，并返回截断后的合并输出。"""
+    try:
+        r = subprocess.run(command, shell=True, cwd=WORKDIR,
+                           capture_output=True, text=True, timeout=120)
+        out = (r.stdout + r.stderr).strip()
+        return out[:50000] if out else "(no output)"
+    except subprocess.TimeoutExpired:
+        return "Error: Timeout (120s)"
+
+
+def run_read(path: str, limit: int | None = None) -> str:
+    """读取工作区相对路径的文本文件，可选地限制返回行数。"""
+    try:
+        file_path = (WORKDIR / path).resolve()
+        lines = file_path.read_text().splitlines()
+        if limit and limit < len(lines):
+            lines = lines[:limit] + [f"... ({len(lines) - limit} more lines)"]
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Error: {e}"
+
+
+def run_write(path: str, content: str) -> str:
+    """向工作区相对路径写入文本，并在需要时创建父目录。"""
+    try:
+        file_path = (WORKDIR / path).resolve()
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content)
+        return f"Wrote {len(content)} bytes to {path}"
+    except Exception as e:
+        return f"Error: {e}"
+
+
+def run_edit(path: str, old_text: str, new_text: str) -> str:
+    """在工作区文件中替换 ``old_text`` 的第一个完全匹配项。"""
+    try:
+        file_path = (WORKDIR / path).resolve()
+        text = file_path.read_text()
+        if old_text not in text:
+            return f"Error: text not found in {path}"
+        file_path.write_text(text.replace(old_text, new_text, 1))
+        return f"Edited {path}"
+    except Exception as e:
+        return f"Error: {e}"
+
+
+def run_glob(pattern: str) -> str:
+    """返回匹配给定 glob 模式且位于工作区内的路径。"""
+    import glob as g
+    try:
+        results = []
+        for match in g.glob(pattern, root_dir=WORKDIR):
+            if (WORKDIR / match).resolve().is_relative_to(WORKDIR):
+                results.append(match)
+        return "\n".join(results) if results else "(no matches)"
+    except Exception as e:
+        return f"Error: {e}"
+
+def _normalize_todos(todos):
+    """解析并校验待办项，返回 ``(todos, error)``。"""
+    if isinstance(todos, str):
+        try:
+            todos = json.loads(todos)
+        except json.JSONDecodeError:
+            try:
+                todos = ast.literal_eval(todos)
+            except (SyntaxError, ValueError):
+                return None, "Error: todos must be a list or JSON array string"
+    if not isinstance(todos, list):
+        return None, "Error: todos must be a list"
+    for i, t in enumerate(todos):
+        if not isinstance(t, dict):
+            return None, f"Error: todos[{i}] must be an object"
+        if "content" not in t or "status" not in t:
+            return None, f"Error: todos[{i}] missing 'content' or 'status'"
+        if t["status"] not in ("pending", "in_progress", "completed"):
+            return None, f"Error: todos[{i}] has invalid status '{t['status']}'"
+    return todos, None
+
+def run_todo_write(todos: list) -> str:
+    """校验、替换并显示当前代理的待办列表。"""
+    todos, error = _normalize_todos(todos)
+    if error:
+        return error
+    CURRENT_TODOS[:] = todos
+    lines = [f"\n\033[33m[{current_agent_name()}] ## Current Tasks\033[0m"]
+    for t in CURRENT_TODOS:
+        icon = {"pending": " ", "in_progress": "\033[36m>\033[0m", "completed": "\033[32mx\033[0m"}[t["status"]]
+        lines.append(f"  [{icon}] {t['content']}")
+    print("\n".join(lines))
+    return f"Updated {len(CURRENT_TODOS)} tasks"
+
+
+def run_subagent(task: str) -> str:
+    """在不导入主 CLI 模块的情况下委派一个专注任务。
+
+    导入被刻意延迟：``subagent.py`` 会复用本模块的工具注册表，
+    在模块加载时导入会造成循环依赖。
+    """
+    from subagent import run_subagent_task
+
+    return run_subagent_task(task)
+
+
+def run_load_skill(name: str) -> str:
+    """加载并返回指定技能的完整说明。"""
+    return load_skill(name)
+
+TOOLS = [
+    {"name": "bash", "description": "Run a shell command.",
+     "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}},
+    {"name": "read_file", "description": "Read file contents.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}},
+                      "required": ["path"]}},
+    {"name": "write_file", "description": "Write content to a file.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                      "required": ["path", "content"]}},
+    {"name": "edit_file", "description": "Replace exact text in a file once.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "old_text": {"type": "string"},
+                                                       "new_text": {"type": "string"}},
+                      "required": ["path", "old_text", "new_text"]}},
+    {"name": "glob", "description": "Find files matching a glob pattern.",
+     "input_schema": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}},
+    {"name": "todo_write", "description": "Create and manage a task list ...",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "todos": {
+                 "type": "array",
+                 "items": {
+                     "type": "object",
+                     "properties": {
+                         "content": {"type": "string"},
+                         "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]},
+                     },
+                 },
+             },
+         },
+         "required": ["todos"],
+     },
+     },
+    {"name": "load_skill", "description": "Load the full instructions for an available skill.",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "name": {"type": "string", "description": "Exact skill name from the system catalog."},
+         },
+         "required": ["name"],
+     }},
+    {"name": "subagent", "description": "Delegate a focused task to a separate agent.",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "task": {"type": "string", "description": "A self-contained task for the subagent."},
+         },
+         "required": ["task"],
+     }},
+]
+
+TOOL_HANDLERS = {
+    "bash": run_bash, "read_file": run_read, "write_file": run_write,
+    "edit_file": run_edit, "glob": run_glob, "todo_write": run_todo_write,
+    "load_skill": run_load_skill, "subagent": run_subagent,
+}

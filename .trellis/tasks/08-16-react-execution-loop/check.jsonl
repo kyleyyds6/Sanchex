@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/index.md","reason":"Authoritative backend quality checklist."}
+{"file":".trellis/spec/backend/runtime-architecture.md","reason":"Verify message flow, hook lifecycle, injected registries, and subagent compatibility."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Verify all new structured failures preserve established caller behavior."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Verify audit and console output remain bounded and do not expose secrets."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify tests, global-state isolation, and registry invariants."}
+{"file":".trellis/tasks/08-16-react-execution-loop/research/react-runtime-analysis.md","reason":"Cross-check design assumptions and SDK/message constraints."}

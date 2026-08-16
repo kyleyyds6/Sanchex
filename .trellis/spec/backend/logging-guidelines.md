@@ -51,3 +51,20 @@ runtime design change. Define the new sink and redaction contract, update all
 hooks consistently, and add tests for sensitive values. A single new `print`
 inside a tool is not a replacement for the existing lifecycle hooks and makes
 agent attribution harder to follow.
+
+## In-Memory Audit Sink
+
+The ReAct loop may receive `audit_log: list[dict] | None`. This is an optional
+caller-owned memory sink, not Python logging and not persistence. When omitted,
+the loop must not append, print, or create a hidden replacement sink.
+
+Each entry contains only bounded lifecycle metadata: normalized agent name,
+iteration, batch index, tool name, tool-use ID, completed phase names, decision,
+stable result code, retryability, and output size. It must never contain input
+arguments, prompts, exception messages, or output bodies. Calls rejected before
+handler execution and `batch_aborted` calls have `output_size=0`; output size
+for a returned handler result is the length of its string form. Keep audit
+records separate from the existing ANSI hook output so machine-readable
+consumers do not depend on terminal formatting. Each string metadata field is
+capped at 256 characters with a deterministic `...` suffix; this cap does not
+rewrite the tool-use ID in the actual tool result.

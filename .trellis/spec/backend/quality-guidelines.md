@@ -98,3 +98,19 @@ the affected global state or hook path explicitly.
 - Are current error strings and synchronous assumptions preserved or explicitly
   migrated?
 - Does the focused test suite pass, and does the final diff stay within scope?
+
+## ReAct Regression Checklist
+
+When changing `agent_loop`, add fake-client `unittest` coverage for the full
+stage order and these invariants:
+
+- validate `max_iterations` (including `bool`) before setup/model calls;
+- return parseable `is_error=True` JSON for every tool failure and keep success
+  content as raw text;
+- abort all later blocks in a failed response without invoking their validation,
+  hooks, or handlers;
+- reject repeated IDs and permit at most one retry for an explicitly retryable
+  semantic fingerprint;
+- keep audit entries metadata-only and restore every modified module global;
+- verify both SDK attribute blocks and request dictionary blocks, plus main and
+  restricted-subagent terminal text adapters.

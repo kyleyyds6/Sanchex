@@ -70,3 +70,123 @@ tests rather than merely rewording this document.
   output is returned.
 - Catching all exceptions around the entire agent loop without deciding how
   message history, hooks, and retries should behave.
+
+## ReAct Execution Contract
+
+### 1. Scope / Trigger
+
+This contract applies whenever `agent.agent_loop` dispatches model-selected
+tool blocks. It records the structured failure and audit behavior introduced by
+the synchronous ReAct loop so future tools do not fall back to uncaught
+exceptions or ambiguous plain text.
+
+### 2. Signatures
+
+```python
+def agent_loop(
+    messages: list[dict],
+    *,
+    tools: list[dict],
+    handlers: Mapping[str, Callable[..., str]],
+    system: str | None = None,
+    model: str | None = None,
+    max_tokens: int = 8000,
+    agent_name: str = "main",
+    max_iterations: int = 20,
+    audit_log: list[dict] | None = None,
+) -> list[dict]: ...
+```
+
+`hooks.HookBlock(code, message, retryable=False)` is the structured Pre-hook
+decision. `agent.latest_response_text(messages)` returns the latest assistant
+text or the bounded message from a terminal `loop_limit` event.
+
+### 3. Contracts
+
+For a failure tied to a real tool block, `tool_result.content` is compact JSON
+with these fields: `status="error"`, `code`, `tool`, `tool_use_id`, bounded
+`message` (at most 1000 characters, retaining a final `...` on truncation),
+`retryable`, and `iteration`. The outer result sets `is_error=True`.
+
+The stable codes are `unknown_tool`, `handler_missing`, `invalid_params`,
+`command_blocked`, `user_rejected`, `hook_blocked`, `pre_hook_error`,
+`post_hook_error`, `handler_exception`, `tool_error`, `timeout`,
+`duplicate_call`, and `batch_aborted`. Aborted results additionally carry
+`cause_tool_use_id` and `cause_code`. A model-request limit is represented by a
+user text event with `code="loop_limit"`, `iteration`, and `max_iterations`
+because no real tool ID exists.
+
+`audit_log` is optional. When supplied, every executed or aborted tool call
+appends bounded metadata (`agent`, `iteration`, `batch_index`, `tool`, ID,
+phases, decision, code, retryability, and `output_size`) without arguments,
+prompts, exception text, or output bodies. Pre-execution and aborted records
+use `output_size=0`.
+
+### 4. Validation & Error Matrix
+
+| Condition | Result code | Handler/next hook | Retryability |
+| --- | --- | --- | --- |
+| Missing schema | `unknown_tool` | none | false |
+| Missing handler | `handler_missing` | none | false |
+| Non-object/invalid/unknown input | `invalid_params` | no Pre hook | false |
+| Deny-list | `command_blocked` | no handler | false |
+| User declines | `user_rejected` | no handler | false |
+| String blocker | `hook_blocked` | no handler | false |
+| Custom `HookBlock(..., True)` | its `code` | no handler | true, once |
+| Pre/Post/handler exception | corresponding code | batch abort | false |
+| Exact timeout text | `timeout` | Post hook already ran | true, once |
+| Other leading `Error:` | `tool_error` | Post hook already ran | false |
+| Reused ID/fingerprint | `duplicate_call` | no handler | false |
+| Later block after any failure | `batch_aborted` | no validation/hooks | false |
+
+An identical semantic call is allowed only once after a retryable first result;
+the second attempt reports `retryable=false` regardless of its outcome because
+the fingerprint is then closed. The same `tool_use_id` is always rejected within one loop invocation. Invalid
+`max_iterations` values, including booleans, raise `ValueError` before setup or
+the first model request.
+
+### 5. Good / Base / Bad Cases
+
+- Good: a valid object reaches both hooks and the handler; raw handler text is
+  returned and the audit phase list ends in `returned`.
+- Base: a timeout returns structured JSON, permits one new-ID retry, and then
+  closes that semantic fingerprint.
+- Bad: a failed first block still executes a later block, leaks an exception
+  message, or emits a result without `is_error=True`.
+
+### 6. Tests Required
+
+- Use a fake `messages.create` client and assert request count never exceeds
+  `max_iterations`.
+- Assert every assistant `tool_use` ID receives one result, including every
+  `batch_aborted` remainder, and no remainder enters hooks or handlers.
+- Parse failure JSON and assert codes, bounded messages, retry flags, causal
+  IDs, and redaction of input/output/exception text.
+- Cover attribute-style and mapping-style blocks, malformed non-string IDs,
+  top-level non-object input, custom retryable blockers, and Post-hook return
+  compatibility.
+- Save and restore `config.client`, prompt/model globals, hook lists, and setup
+  state in every test fixture.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```python
+output = handler(**block.input)
+return {"type": "tool_result", "tool_use_id": block.id, "content": output}
+```
+
+This lets malformed input and handler exceptions escape, executes later calls
+after a failure, and gives the model no machine-readable recovery signal.
+
+#### Correct
+
+```python
+result, failure = state.execute_batch(tool_blocks, iteration)
+messages.append({"role": "user", "content": result})
+```
+
+The execution state validates before hooks, catches each failure into the
+uniform envelope, aborts the rest of the batch, and appends one result per
+model-selected ID.

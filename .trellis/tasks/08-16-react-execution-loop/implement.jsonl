@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"Backend pre-development checklist and runtime invariants."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Module ownership, import direction, and test placement."}
+{"file":".trellis/spec/backend/runtime-architecture.md","reason":"Shared synchronous loop, hook lifecycle, callers, and subagent restrictions."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Existing text-error, blocker, and exception compatibility contracts."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Audit metadata bounds, agent attribution, and sensitive-data rules."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Dependency injection, shared-state isolation, tests, and review gates."}
+{"file":".trellis/tasks/08-16-react-execution-loop/research/react-runtime-analysis.md","reason":"Repository evidence, SDK result shape, duplicate model, and test strategy."}

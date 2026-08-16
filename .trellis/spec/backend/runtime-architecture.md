@@ -26,11 +26,22 @@ explicitly changes that runtime contract.
 ## Shared Agent Loop
 
 `agent.agent_loop(messages, *, tools, handlers, system=None, model=None,
-max_tokens=8000, agent_name="main")` is the reusable boundary. Pass tool
+max_tokens=8000, agent_name="main", max_iterations=20, audit_log=None)` is the
+reusable boundary. Pass tool
 schemas and callables explicitly so the loop remains independent of the CLI and
 can be reused by the subagent. The loop appends assistant and tool-result
 messages to the supplied list; callers own the history and should not silently
 replace it.
+
+Each model response is processed synchronously in this order: identify and
+deduplicate the tool block, canonicalize and validate its JSON object input,
+resolve the schema and handler, run `PreToolUse`, invoke the handler, run
+`PostToolUse`, and append exactly one result. The first failure in a response
+causes every later block to receive a `batch_aborted` result without entering
+validation, hooks, or a handler. Failure results use JSON `content` plus
+`is_error=True`; successful handler text remains raw. `max_iterations` counts
+model requests and is validated before setup; exhaustion appends a user text
+`loop_limit` event rather than fabricating a tool result.
 
 When a final response is forced by a `Stop` hook, the hook's returned text is
 appended as a user message and the loop continues. A new hook or handler must

@@ -1,0 +1,80 @@
+# Directory Structure
+
+## Repository Shape
+
+The backend is a flat, single-repository Python runtime. There is no `src/`
+package, route directory, service directory, ORM directory, or migration tree.
+Keep the existing root-module shape unless a separate task deliberately plans a
+package migration.
+
+```text
+.
+├── agent.py
+├── config.py
+├── hooks.py
+├── main.py
+├── skills.py
+├── state.py
+├── subagent.py
+├── tools.py
+├── requirements.txt
+├── tests/
+│   └── test_skills.py
+└── .trellis/
+    ├── spec/
+    ├── tasks/
+    └── workspace/
+```
+
+`config.SKILLS_DIR` points at an optional `skills/` directory. When it exists,
+`skills.py` reads one `SKILL.md` from each immediate child directory; the
+directory is not a Python package and is not part of the current checked-in
+module layout.
+
+## Module Ownership
+
+| Module | Responsibility and boundary |
+| --- | --- |
+| `main.py` | Terminal setup, input loop, user history, and final text printing. It is the CLI entry point, not a reusable service layer. |
+| `agent.py` | Reusable synchronous Anthropic conversation/tool loop. It receives tool schemas and handlers by injection. |
+| `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
+| `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
+| `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
+| `subagent.py` | The restricted subagent adapter and extraction of its latest text response. It reuses `agent_loop`; it does not own a second loop. |
+| `config.py` | Import-time environment loading, working directory, Anthropic client, model ID, and mutable system prompt. |
+| `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
+| `tests/` | Standard-library `unittest` cases. Current authoritative examples are in `tests/test_skills.py`. |
+
+## Import Direction
+
+- `main.py` may assemble the runtime by importing `agent`, `hooks`, and
+  `tools`; reusable modules must not import the CLI entry point.
+- `agent.py` owns the loop and uses hook/config interfaces. It should not take
+  terminal input or discover files directly.
+- `subagent.py` reuses the loop with a filtered tool set. `tools.run_subagent`
+  imports it lazily (`tools.py`, `run_subagent`) to avoid a module cycle; retain
+  that boundary when adding subagent behavior.
+- `skills.py` may update `config.SYSTEM` during setup, but skill discovery does
+  not belong in `main.py` or in an individual tool handler.
+- Put a new independent concern in its own root module rather than silently
+  growing a catch-all registry or lifecycle module. If a change crosses these
+  boundaries, document the import direction in its task design.
+
+## Naming And Placement
+
+- Use `snake_case` for module, function, and local names, and type annotations
+  in the existing Python 3.10+ style (`list[...]`, `dict[...]`, `str | None`).
+- Use uppercase names for module-level registries and constants such as
+  `TOOLS`, `TOOL_HANDLERS`, `HOOKS`, and `CURRENT_TODOS`.
+- Keep tests in `tests/test_<area>.py`, use `TestCase` classes when shared setup
+  is needed, and name methods `test_<behavior>` as in `test_skills.py`.
+- Keep Trellis documentation under `.trellis/`; do not place agent workflow
+  prose in runtime modules.
+
+## Examples And Anti-Patterns
+
+Good local boundaries are `agent.agent_loop` (injected dependencies),
+`subagent.run_subagent_task` (adapter over the shared loop), and
+`skills.setup_skills` (one setup operation for skill discovery). Avoid putting
+terminal prompts in `agent.py`, importing `main.py` from a reusable module, or
+adding an entry to only one of the two tool registries.

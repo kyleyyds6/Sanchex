@@ -28,3 +28,25 @@ Established the initial project baseline and replaced backend spec templates wit
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: 实现 ReAct 执行循环
+
+**Date**: 2026-08-16
+**Task**: 实现 ReAct 执行循环
+**Branch**: `master`
+
+### Summary
+
+完成结构化 ReAct 工具执行循环：参数校验、风险确认、失败批次中止、重复调用控制、循环预算、审计记录及主代理和子代理适配；新增回归测试并同步后端规范。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8322287` | (see git log) |
+| `a3d0f4e` | (see git log) |
+
+### Status
+
+[OK] **Completed**

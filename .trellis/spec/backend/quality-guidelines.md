@@ -33,7 +33,7 @@ Run it from the repository root with the root available on `PYTHONPATH`.
 
 ## Tests And Isolation
 
-Follow `tests/test_skills.py` as the current test style:
+Follow the existing `tests/test_<area>.py` modules as the current test style:
 
 - use `unittest.TestCase` and `test_<behavior>` names;
 - use `tempfile.TemporaryDirectory()` for filesystem fixtures;
@@ -54,10 +54,10 @@ def tearDown(self):
     skills.SKILL_REGISTRY.clear()
 ```
 
-The existing tests cover skill manifest scanning, directory/heading fallbacks,
-system-prompt refresh, and unknown-skill errors. There are currently no tests
-for `agent.py`, `hooks.py`, `tools.py`, `subagent.py`, or `main.py`; changes in
-those modules should add focused `unittest` coverage when behavior is expanded.
+The existing tests cover skills, the ReAct loop, context budgeting, session
+storage, bounded tool outputs, and CLI session helpers. Changes in `hooks.py` or
+`subagent.py`, and new behavior in any covered module, should still add focused
+`unittest` cases rather than relying only on adjacent integration tests.
 
 ## Review-Sensitive Limitations
 
@@ -105,8 +105,9 @@ When changing `agent_loop`, add fake-client `unittest` coverage for the full
 stage order and these invariants:
 
 - validate `max_iterations` (including `bool`) before setup/model calls;
-- return parseable `is_error=True` JSON for every tool failure and keep success
-  content as raw text;
+- return parseable `is_error=True` JSON for every tool failure; when context is
+  disabled, keep handler success content raw, and when it is enabled, apply the
+  documented success-output bound without changing the failure envelope;
 - abort all later blocks in a failed response without invoking their validation,
   hooks, or handlers;
 - reject repeated IDs and permit at most one retry for an explicitly retryable

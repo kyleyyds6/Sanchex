@@ -5,19 +5,22 @@
 The runtime is synchronous and uses a mutable message list as the conversation
 context:
 
-1. `main.py` calls `trigger_hooks("Setup")`, reads a non-empty terminal query,
-   calls `trigger_hooks("UserPromptSubmit", query)`, and appends a user message.
-2. `main.py` invokes `agent.agent_loop` with `tools.TOOLS` and
-   `tools.TOOL_HANDLERS`.
+1. `main.py` calls `trigger_hooks("Setup")`, opens a one-shot or explicitly
+   named session, reads a non-empty terminal query, calls
+   `trigger_hooks("UserPromptSubmit", query)`, and appends a user message.
+2. `main.py` invokes `agent.agent_loop` with `tools.TOOLS`,
+   `tools.TOOL_HANDLERS`, and the session's `ConversationContext`.
 3. `agent_loop` selects the shared `config.SYSTEM` and `config.MODEL` defaults,
    enters `hooks.agent_context`, and delegates to `_agent_loop`.
-4. `_agent_loop` calls `config.client.messages.create`. A non-tool response
+4. `_agent_loop` builds a bounded request copy when context management is
+   enabled, then calls `config.client.messages.create`. A non-tool response
    triggers the `Stop` hooks and returns; a tool response is converted into
-   tool-result messages and the model is called again.
+   tool-result messages in the original history and the model is called again.
 5. For each tool block, `PreToolUse` runs before the handler and `PostToolUse`
    runs after it. A blocker becomes the tool-result content and the handler is
    skipped.
-6. `main.py` prints text blocks from the last assistant message.
+6. `main.py` prints text blocks from the last assistant message and atomically
+   saves the bounded summary and file-operation metadata.
 
 There is no async task, thread, queue, HTTP route, or database transaction in
 this flow. Do not describe a new feature as asynchronous unless its task
@@ -26,12 +29,11 @@ explicitly changes that runtime contract.
 ## Shared Agent Loop
 
 `agent.agent_loop(messages, *, tools, handlers, system=None, model=None,
-max_tokens=8000, agent_name="main", max_iterations=20, audit_log=None)` is the
-reusable boundary. Pass tool
-schemas and callables explicitly so the loop remains independent of the CLI and
-can be reused by the subagent. The loop appends assistant and tool-result
-messages to the supplied list; callers own the history and should not silently
-replace it.
+max_tokens=8000, agent_name="main", max_iterations=20, audit_log=None,
+context=None)` is the reusable boundary. Pass tool schemas and callables
+explicitly so the loop remains independent of the CLI and can be reused by the
+subagent. The loop appends assistant and tool-result messages to the supplied
+list; callers own the history and should not silently replace it.
 
 Each model response is processed synchronously in this order: identify and
 deduplicate the tool block, canonicalize and validate its JSON object input,
@@ -39,7 +41,8 @@ resolve the schema and handler, run `PreToolUse`, invoke the handler, run
 `PostToolUse`, and append exactly one result. The first failure in a response
 causes every later block to receive a `batch_aborted` result without entering
 validation, hooks, or a handler. Failure results use JSON `content` plus
-`is_error=True`; successful handler text remains raw. `max_iterations` counts
+`is_error=True`; successful handler text is bounded before it becomes model
+visible when a context is supplied. `max_iterations` counts
 model requests and is validated before setup; exhaustion appends a user text
 `loop_limit` event rather than fabricating a tool result.
 
@@ -47,6 +50,9 @@ When a final response is forced by a `Stop` hook, the hook's returned text is
 appended as a user message and the loop continues. A new hook or handler must
 preserve this message-shape behavior unless the task explicitly changes the
 conversation protocol.
+
+See [Context Management](./context-management.md) for request-copy ownership,
+retention priority, tool-pair atomicity, summary injection, and session storage.
 
 ## Tool Extension Contract
 
@@ -57,9 +63,9 @@ Adding a tool requires two synchronized edits in `tools.py`:
 - a callable with the same name in `TOOL_HANDLERS`.
 
 The handler receives the schema's named fields as keyword arguments and returns
-text consumed as `tool_result.content`. An unknown name currently produces
-`Unknown: <name>` in `agent.py`; do not rely on an exception for normal schema
-mistakes.
+text consumed as `tool_result.content`. An unknown name produces a structured
+`tool_result` with `code="unknown_tool"` and the stable message `Tool is not
+registered`; do not rely on an exception for normal schema mistakes.
 
 Use the existing delayed import in `tools.run_subagent` when a tool needs the
 subagent adapter. Importing `subagent` while `tools.py` is still building its
@@ -114,8 +120,10 @@ valid environment and must restore any global prompt or registry they change.
 single user message, reuses `agent_loop` with `SUBAGENT_TOOLS` and
 `SUBAGENT_HANDLERS`, and extracts the latest assistant text. Both restricted
 collections omit `subagent`, so delegation is intentionally non-recursive.
-Do not add the subagent tool back to those collections or create a second model
-loop for a specialized agent.
+Its optional `context` argument is forwarded only when a programmatic caller
+explicitly supplies a separate `ConversationContext`; the default does not
+inherit the main CLI session. Do not add the subagent tool back to those
+collections or create a second model loop for a specialized agent.
 
 ## Global State And Concurrency
 

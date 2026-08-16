@@ -1,7 +1,7 @@
 # Sanchex Backend Guidelines
 
 Sanchex is a synchronous Python coding agent. Its runtime modules live at the
-repository root, and its only current test module is under `tests/`. These
+repository root, and its standard-library test modules live under `tests/`. These
 guidelines describe the behavior and boundaries that exist in this repository;
 they are not a proposal for a different package or web-service architecture.
 
@@ -11,6 +11,7 @@ they are not a proposal for a different package or web-service architecture.
 | --- | --- |
 | [Directory Structure](./directory-structure.md) | Root modules, test placement, ownership, imports, and naming. |
 | [Runtime Architecture](./runtime-architecture.md) | Model/tool flow, lifecycle hooks, setup, skills, and subagents. |
+| [Context Management](./context-management.md) | Request budgets, summaries, tool output limits, file events, and session recovery. |
 | [Error Handling](./error-handling.md) | Tool results, hook blockers, shell/file safety, and exception boundaries. |
 | [Logging Guidelines](./logging-guidelines.md) | Console hook output, agent attribution, previews, and sensitive data. |
 | [Quality Guidelines](./quality-guidelines.md) | Types, global-state isolation, tests, validation, and review gates. |
@@ -24,6 +25,8 @@ guidance is intentionally not included.
   before adding a file or putting more behavior in `tools.py` or `hooks.py`.
 - Read [Runtime Architecture](./runtime-architecture.md) for any change that
   touches `agent_loop`, a tool, a hook, skill discovery, setup, or a subagent.
+- Read [Context Management](./context-management.md) before changing request
+  assembly, tool output limits, summaries, file events, or CLI session state.
 - Read [Error Handling](./error-handling.md) before changing file/shell tools,
   permission checks, or the string returned to the model after a failure.
 - Read [Logging Guidelines](./logging-guidelines.md) before adding console

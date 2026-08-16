@@ -12,7 +12,7 @@ an established handler.
 | `run_read`, `run_write`, `run_edit`, `run_glob` | Catch `Exception` and return `Error: <message>`. | `tools.py`, `run_read` through `run_glob` |
 | `run_bash` timeout | Catch `subprocess.TimeoutExpired` and return `Error: Timeout (120s)`. | `tools.py`, `run_bash` |
 | Shell nonzero exit | Merge stdout and stderr and return the text; there is no separate exit-code error. | `tools.py`, `run_bash` |
-| Unknown model-selected tool | Return `Unknown: <name>` from the loop. | `agent.py`, `_agent_loop` |
+| Unknown model-selected tool | Return structured `is_error=True` JSON with `code="unknown_tool"` and message `Tool is not registered`. | `agent.py`, `_agent_loop` |
 | Permission denial | Return `Permission denied by deny list` or `Permission denied by user` as a blocked tool result. | `hooks.py`, `permission_hook` |
 | Empty subagent task | Return `Error: task must be a non-empty string`. | `subagent.py`, `run_subagent_task` |
 | Hook or handler exception | No shared catch boundary; the exception can stop the loop. | `agent.py`, `_agent_loop`; `hooks.py`, `trigger_hooks` |
@@ -27,6 +27,10 @@ an established handler.
 - Do not silently turn a successful empty result into an error. Existing tools
   use `(no output)` for an empty shell result and `(no matches)` for an empty
   glob result; callers can distinguish those from `Error:`.
+- Successful `run_bash`, `run_read`, and `run_glob` text is bounded with a
+  source marker before it reaches the loop; a supplied `ConversationContext`
+  may apply the same bound to other successful handlers. Never apply this
+  success truncator to a structured failure envelope.
 - If introducing a typed exception or a new result envelope, document the
   changed contract and update the loop plus tests together. Do not mix a new
   exception convention into one handler only.
@@ -94,6 +98,7 @@ def agent_loop(
     agent_name: str = "main",
     max_iterations: int = 20,
     audit_log: list[dict] | None = None,
+    context: ConversationContext | None = None,
 ) -> list[dict]: ...
 ```
 
@@ -148,7 +153,8 @@ the first model request.
 ### 5. Good / Base / Bad Cases
 
 - Good: a valid object reaches both hooks and the handler; raw handler text is
-  returned and the audit phase list ends in `returned`.
+  returned when context is disabled, or a bounded success view is returned
+  when context is enabled; the audit phase list ends in `returned`.
 - Base: a timeout returns structured JSON, permits one new-ID retry, and then
   closes that semantic fingerprint.
 - Bad: a failed first block still executes a later block, leaks an exception

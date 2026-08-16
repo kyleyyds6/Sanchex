@@ -11,15 +11,17 @@ package migration.
 .
 ├── agent.py
 ├── config.py
+├── context.py
 ├── hooks.py
 ├── main.py
+├── session_store.py
 ├── skills.py
 ├── state.py
 ├── subagent.py
 ├── tools.py
 ├── requirements.txt
 ├── tests/
-│   └── test_skills.py
+│   └── test_<area>.py
 └── .trellis/
     ├── spec/
     ├── tasks/
@@ -37,13 +39,15 @@ module layout.
 | --- | --- |
 | `main.py` | Terminal setup, input loop, user history, and final text printing. It is the CLI entry point, not a reusable service layer. |
 | `agent.py` | Reusable synchronous Anthropic conversation/tool loop. It receives tool schemas and handlers by injection. |
+| `context.py` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events. It does not own the loop or CLI. |
+| `session_store.py` | Versioned, bounded, atomic JSON persistence for session summary and file-event state. |
 | `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
 | `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
 | `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
 | `subagent.py` | The restricted subagent adapter and extraction of its latest text response. It reuses `agent_loop`; it does not own a second loop. |
 | `config.py` | Import-time environment loading, working directory, Anthropic client, model ID, and mutable system prompt. |
 | `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
-| `tests/` | Standard-library `unittest` cases. Current authoritative examples are in `tests/test_skills.py`. |
+| `tests/` | Standard-library `unittest` cases split by runtime area. |
 
 ## Import Direction
 
@@ -51,6 +55,9 @@ module layout.
   `tools`; reusable modules must not import the CLI entry point.
 - `agent.py` owns the loop and uses hook/config interfaces. It should not take
   terminal input or discover files directly.
+- `context.py` and `session_store.py` are lower-level helpers. The CLI assembles
+  them; neither module imports `main.py`, and `context.py` does not import
+  `agent.py` or `tools.py`.
 - `subagent.py` reuses the loop with a filtered tool set. `tools.run_subagent`
   imports it lazily (`tools.py`, `run_subagent`) to avoid a module cycle; retain
   that boundary when adding subagent behavior.

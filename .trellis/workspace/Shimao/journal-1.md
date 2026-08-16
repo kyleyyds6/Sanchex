@@ -50,3 +50,25 @@ Established the initial project baseline and replaced backend spec templates wit
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: Implement long-session context management
+
+**Date**: 2026-08-17
+**Task**: Implement long-session context management
+**Branch**: `master`
+
+### Summary
+
+Implemented budget-aware request compaction, durable summaries, prioritized tool-result retention, and file access record injection; added regression tests and backend contracts.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `eb9ce1d` | (see git log) |
+| `a7f90b3` | (see git log) |
+
+### Status
+
+[OK] **Completed**

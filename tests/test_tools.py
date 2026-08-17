@@ -12,6 +12,23 @@ from memory_store import MemoryStore, memory_runtime
 
 
 class ToolOutputBudgetTests(unittest.TestCase):
+    def test_todo_write_replaces_process_state(self):
+        original = list(tools.CURRENT_TODOS)
+        try:
+            tools.CURRENT_TODOS[:] = [{"content": "old", "status": "pending"}]
+            output = tools.run_todo_write([
+                {"content": "inspect imports", "status": "in_progress"},
+                {"content": "run tests", "status": "pending"},
+            ])
+
+            self.assertEqual(output, "Updated 2 tasks")
+            self.assertEqual(tools.CURRENT_TODOS, [
+                {"content": "inspect imports", "status": "in_progress"},
+                {"content": "run tests", "status": "pending"},
+            ])
+        finally:
+            tools.CURRENT_TODOS[:] = original
+
     def test_bash_output_is_bounded_after_stdout_stderr_merge(self):
         completed = SimpleNamespace(
             stdout="stdout-" + ("x" * DEFAULT_TOOL_OUTPUT_CHARS),

@@ -38,6 +38,7 @@ pip-wheel-metadata/
 
 # Sanchex local runtime state
 .sanchex/runtime/
+.sanchex/mcp.json
 
 # Logs and temporary files
 *.log

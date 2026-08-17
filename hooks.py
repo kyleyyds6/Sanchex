@@ -2,11 +2,14 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import islice
 
 from config import WORKDIR
 
 
 _AGENT_NAME = ContextVar("agent_name", default="MAIN")
+_MCP_LOG_MAX_KEYS = 8
+_MCP_LOG_KEY_MAX_CHARS = 32
 
 
 @dataclass(frozen=True)
@@ -116,8 +119,20 @@ def log_hook(block):
     """PreToolUse：记录每一次工具调用。"""
     block_name = _block_value(block, "name", "")
     block_input = _block_value(block, "input", {})
-    values = block_input.values() if isinstance(block_input, Mapping) else []
-    args_preview = str(list(values)[:2])[:60]
+    if isinstance(block_name, str) and block_name.startswith("mcp__"):
+        keys = (
+            [
+                key[:_MCP_LOG_KEY_MAX_CHARS]
+                for key in islice(block_input, _MCP_LOG_MAX_KEYS)
+                if isinstance(key, str)
+            ]
+            if isinstance(block_input, Mapping)
+            else []
+        )
+        args_preview = f"keys={keys}"[:60]
+    else:
+        values = block_input.values() if isinstance(block_input, Mapping) else []
+        args_preview = str(list(values)[:2])[:60]
     print(f"\033[90m[HOOK][{current_agent_name()}] {block_name}({args_preview})\033[0m")
     return None
 
@@ -149,7 +164,8 @@ def skill_setup_hook():
     """在应用设置阶段初始化已配置的技能注册表。"""
     from skills import setup_skills
 
-    setup_skills()
+    for diagnostic in setup_skills():
+        print(f"\033[33m[skills] {diagnostic}\033[0m")
 
 
 register_hook("Setup", skill_setup_hook)

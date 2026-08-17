@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import config
@@ -238,8 +239,15 @@ class MainSessionTests(unittest.TestCase):
     def test_cli_saves_session_when_input_ends(self):
         store = object()
         context = object()
+        runtime = SimpleNamespace(
+            tools=main.TOOLS,
+            handlers=main.TOOL_HANDLERS,
+            diagnostics=(),
+            close=unittest.mock.Mock(),
+        )
         with (
             patch.object(main, "trigger_hooks"),
+            patch.object(main.MCPRuntime, "load", return_value=runtime),
             patch.object(main, "_open_memory_store", return_value=object()),
             patch.object(main, "_open_session", return_value=(store, "session", context)),
             patch.object(main, "_save_session") as save_session,
@@ -249,6 +257,115 @@ class MainSessionTests(unittest.TestCase):
             main.run_cli()
 
         save_session.assert_called_once_with(store, "session", context)
+        runtime.close.assert_called_once_with()
+
+    def test_cli_uses_merged_mcp_registries_and_prints_diagnostics(self):
+        store = object()
+        context = ConversationContext()
+        merged_tools = [{"name": "mcp__demo__ping", "input_schema": {"type": "object"}}]
+        merged_handlers = {"mcp__demo__ping": lambda: "pong"}
+        runtime = SimpleNamespace(
+            tools=merged_tools,
+            handlers=merged_handlers,
+            diagnostics=("one server was skipped",),
+            close=unittest.mock.Mock(),
+        )
+        output = io.StringIO()
+        with (
+            patch.object(main, "trigger_hooks"),
+            patch.object(main.MCPRuntime, "load", return_value=runtime) as load_runtime,
+            patch.object(main, "_open_memory_store", return_value=object()),
+            patch.object(main, "_open_session", return_value=(store, "session", context)),
+            patch.object(main, "_save_session"),
+            patch.object(main, "_prepare_memory_context"),
+            patch.object(main, "agent_loop") as run_agent,
+            patch.object(main, "_print_latest_response"),
+            patch("builtins.input", side_effect=["use mcp", "q"]),
+            redirect_stdout(output),
+        ):
+            main.run_cli()
+
+        load_runtime.assert_called_once_with(
+            base_tools=main.TOOLS,
+            base_handlers=main.TOOL_HANDLERS,
+            config_path=config.mcp_config_path(),
+            workdir=config.WORKDIR,
+        )
+        self.assertIs(run_agent.call_args.kwargs["tools"], merged_tools)
+        self.assertIs(run_agent.call_args.kwargs["handlers"], merged_handlers)
+        self.assertIn("[mcp] one server was skipped", output.getvalue())
+        runtime.close.assert_called_once_with()
+
+    def test_cli_degrades_to_builtins_when_mcp_setup_fails(self):
+        store = object()
+        context = object()
+        output = io.StringIO()
+        with (
+            patch.object(main, "trigger_hooks"),
+            patch.object(main.MCPRuntime, "load", side_effect=RuntimeError("secret")),
+            patch.object(main, "_open_memory_store", return_value=object()),
+            patch.object(main, "_open_session", return_value=(store, "session", context)),
+            patch.object(main, "_save_session") as save_session,
+            patch("builtins.input", side_effect=KeyboardInterrupt),
+            redirect_stdout(output),
+        ):
+            main.run_cli()
+
+        save_session.assert_called_once_with(store, "session", context)
+        self.assertIn("MCP runtime could not initialize", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
+
+    def test_cli_closes_mcp_when_memory_startup_or_session_save_fails(self):
+        startup_runtime = SimpleNamespace(
+            tools=main.TOOLS,
+            handlers=main.TOOL_HANDLERS,
+            diagnostics=(),
+            close=unittest.mock.Mock(),
+        )
+        with (
+            patch.object(main, "trigger_hooks"),
+            patch.object(main.MCPRuntime, "load", return_value=startup_runtime),
+            patch.object(
+                main,
+                "_open_memory_store",
+                side_effect=OSError("memory unavailable"),
+            ),
+            patch.object(main, "_open_session") as open_session,
+            self.assertRaises(OSError),
+            redirect_stdout(io.StringIO()),
+        ):
+            main.run_cli()
+
+        open_session.assert_not_called()
+        startup_runtime.close.assert_called_once_with()
+
+        save_runtime = SimpleNamespace(
+            tools=main.TOOLS,
+            handlers=main.TOOL_HANDLERS,
+            diagnostics=(),
+            close=unittest.mock.Mock(),
+        )
+        with (
+            patch.object(main, "trigger_hooks"),
+            patch.object(main.MCPRuntime, "load", return_value=save_runtime),
+            patch.object(main, "_open_memory_store", return_value=object()),
+            patch.object(
+                main,
+                "_open_session",
+                return_value=(object(), "session", object()),
+            ),
+            patch.object(
+                main,
+                "_save_session",
+                side_effect=OSError("save unavailable"),
+            ),
+            patch("builtins.input", side_effect=EOFError),
+            self.assertRaises(OSError),
+            redirect_stdout(io.StringIO()),
+        ):
+            main.run_cli()
+
+        save_runtime.close.assert_called_once_with()
 
     def test_cli_review_command_never_enters_model_history(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -256,8 +373,15 @@ class MainSessionTests(unittest.TestCase):
             candidate = memory.propose("project_fact", "Direct review only")
             memory_id = candidate.records[0].memory_id
             session_context = ConversationContext()
+            runtime = SimpleNamespace(
+                tools=main.TOOLS,
+                handlers=main.TOOL_HANDLERS,
+                diagnostics=(),
+                close=unittest.mock.Mock(),
+            )
             with (
                 patch.object(main, "trigger_hooks"),
+                patch.object(main.MCPRuntime, "load", return_value=runtime),
                 patch.object(main, "_open_memory_store", return_value=memory),
                 patch.object(
                     main,

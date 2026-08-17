@@ -11,7 +11,7 @@ from memory_store import (
     MemoryStore,
     current_memory_runtime,
 )
-from skills import load_skill
+from skills import SKILL_LIST_MAX_LIMIT, list_skills, load_skill
 from state import CURRENT_TODOS
 
 
@@ -126,9 +126,14 @@ def run_subagent(
     return run_subagent_request(task=task, mode=mode, tasks=tasks)
 
 
-def run_load_skill(name: str) -> str:
+def run_list_skills(query: str = "", offset: int = 0, limit: int = 20) -> str:
+    """搜索并分页返回可用技能元数据。"""
+    return list_skills(query=query, offset=offset, limit=limit)
+
+
+def run_load_skill(name: str, offset: int = 0) -> str:
     """加载并返回指定技能的完整说明。"""
-    return load_skill(name)
+    return load_skill(name, offset=offset)
 
 
 def _memory_runtime_or_error() -> tuple[MemoryRuntime | None, str | None]:
@@ -217,11 +222,34 @@ TOOLS = [
          "required": ["todos"],
      },
      },
-    {"name": "load_skill", "description": "Load the full instructions for an available skill.",
+    {"name": "list_skills", "description": "Search and page through available skill metadata.",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "query": {"type": "string", "description": "Optional name or description search."},
+             "offset": {
+                 "type": "integer",
+                 "minimum": 0,
+                 "description": "Zero-based result offset.",
+             },
+             "limit": {
+                 "type": "integer",
+                 "minimum": 1,
+                 "maximum": SKILL_LIST_MAX_LIMIT,
+                 "description": f"Page size from 1 to {SKILL_LIST_MAX_LIMIT}.",
+             },
+         },
+     }},
+    {"name": "load_skill", "description": "Load instructions for an available skill.",
      "input_schema": {
          "type": "object",
          "properties": {
              "name": {"type": "string", "description": "Exact skill name from the system catalog."},
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Continuation offset for a large skill.",
+            },
          },
          "required": ["name"],
      }},
@@ -307,7 +335,7 @@ TOOLS = [
 TOOL_HANDLERS = {
     "bash": run_bash, "read_file": run_read, "write_file": run_write,
     "edit_file": run_edit, "glob": run_glob, "todo_write": run_todo_write,
-    "load_skill": run_load_skill,
+    "list_skills": run_list_skills, "load_skill": run_load_skill,
     "memory_propose": run_memory_propose, "memory_search": run_memory_search,
     "subagent": run_subagent,
 }

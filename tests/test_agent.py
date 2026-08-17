@@ -490,6 +490,33 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(self.payload(results[2])["code"], "duplicate_call")
         self.assertEqual(calls, ["x", "x"])
 
+    def test_configurable_timeout_is_retryable_but_malformed_timeout_is_not(self):
+        calls = []
+
+        def handler(value):
+            calls.append(value)
+            if value == "retry":
+                return "Error: Timeout (3.5s)"
+            return "Error: Timeout (nans)"
+
+        _, messages = self.run_loop(
+            [
+                response([tool_block("t1", "echo", {"value": "retry"})], "tool_use"),
+                response([tool_block("t2", "echo", {"value": "retry"})], "tool_use"),
+                response([tool_block("t3", "echo", {"value": "bad"})], "tool_use"),
+                response([text_block("done")], "end_turn"),
+            ],
+            handlers={"echo": handler},
+        )
+
+        results = self.result_blocks(messages)
+        self.assertEqual(self.payload(results[0])["code"], "timeout")
+        self.assertTrue(self.payload(results[0])["retryable"])
+        self.assertEqual(self.payload(results[1])["code"], "timeout")
+        self.assertEqual(self.payload(results[2])["code"], "tool_error")
+        self.assertFalse(self.payload(results[2])["retryable"])
+        self.assertEqual(calls, ["retry", "retry", "bad"])
+
     def test_iteration_limit_and_terminal_adapters(self):
         fake, messages = self.run_loop(
             [

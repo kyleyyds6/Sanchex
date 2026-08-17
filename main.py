@@ -18,6 +18,7 @@ except ImportError:
 from agent import agent_loop, latest_response_text
 from context import MEMORY_CONTEXT_MARKER, ConversationContext
 from hooks import trigger_hooks
+from mcp_runtime import MCPRuntime
 from memory_store import MemoryResult, MemoryStore, memory_runtime
 from session_store import SessionData, SessionStore
 from tools import TOOLS, TOOL_HANDLERS
@@ -107,6 +108,23 @@ def _save_session(
     ))
     if diagnostic:
         print(f"\033[33m[session] {diagnostic}\033[0m")
+
+
+def _load_mcp_runtime() -> MCPRuntime | None:
+    """加载可选 MCP 扩展；扩展故障不阻塞内置 CLI。"""
+    try:
+        runtime = MCPRuntime.load(
+            base_tools=TOOLS,
+            base_handlers=TOOL_HANDLERS,
+            config_path=config.mcp_config_path(),
+            workdir=config.WORKDIR,
+        )
+    except Exception:
+        print("\033[33m[mcp] MCP runtime could not initialize; MCP is disabled\033[0m")
+        return None
+    for diagnostic in runtime.diagnostics:
+        print(f"\033[33m[mcp] {diagnostic}\033[0m")
+    return runtime
 
 
 def _print_memory_diagnostics(result: MemoryResult) -> None:
@@ -272,11 +290,18 @@ def _prepare_memory_context(
 def run_cli() -> None:
     """运行交互式主代理，并在所有退出路径保存会话上下文。"""
     trigger_hooks("Setup")
-    memory_store = _open_memory_store()
-    print("Enter a question, press Enter to send. Type q to quit.\n")
-    session_store, session_id, session_context = _open_session()
-    history = []
+    mcp_runtime = _load_mcp_runtime()
+    session = None
     try:
+        runtime_tools = mcp_runtime.tools if mcp_runtime is not None else TOOLS
+        runtime_handlers = (
+            mcp_runtime.handlers if mcp_runtime is not None else TOOL_HANDLERS
+        )
+        memory_store = _open_memory_store()
+        print("Enter a question, press Enter to send. Type q to quit.\n")
+        session = _open_session()
+        session_store, session_id, session_context = session
+        history = []
         with memory_runtime(memory_store, session_id):
             while True:
                 try:
@@ -295,8 +320,8 @@ def run_cli() -> None:
                 history.append({"role": "user", "content": query})
                 agent_loop(
                     history,
-                    tools=TOOLS,
-                    handlers=TOOL_HANDLERS,
+                    tools=runtime_tools,
+                    handlers=runtime_handlers,
                     agent_name="main",
                     context=session_context,
                 )
@@ -304,7 +329,15 @@ def run_cli() -> None:
                 _save_session(session_store, session_id, session_context)
                 print()
     finally:
-        _save_session(session_store, session_id, session_context)
+        try:
+            if session is not None:
+                _save_session(*session)
+        finally:
+            if mcp_runtime is not None:
+                try:
+                    mcp_runtime.close()
+                except Exception:
+                    print("\033[33m[mcp] MCP runtime could not close cleanly\033[0m")
 
 
 if __name__ == "__main__":

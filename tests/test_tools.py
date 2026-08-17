@@ -117,6 +117,43 @@ class ToolOutputBudgetTests(unittest.TestCase):
         self.assertEqual(payload["status"], "policy_rejected")
         self.assertEqual(payload["code"], "invalid_request")
 
+    def test_skill_tool_schemas_and_handlers_are_aligned(self):
+        schema_by_name = {schema["name"]: schema for schema in tools.TOOLS}
+
+        self.assertEqual(set(schema_by_name), set(tools.TOOL_HANDLERS))
+        self.assertIn("list_skills", schema_by_name)
+        self.assertEqual(
+            set(schema_by_name["list_skills"]["input_schema"]["properties"]),
+            {"query", "offset", "limit"},
+        )
+        list_properties = schema_by_name["list_skills"]["input_schema"]["properties"]
+        self.assertEqual(list_properties["offset"]["minimum"], 0)
+        self.assertEqual(list_properties["limit"]["minimum"], 1)
+        self.assertEqual(list_properties["limit"]["maximum"], tools.SKILL_LIST_MAX_LIMIT)
+        self.assertEqual(
+            set(schema_by_name["load_skill"]["input_schema"]["properties"]),
+            {"name", "offset"},
+        )
+        self.assertEqual(
+            schema_by_name["load_skill"]["input_schema"]["properties"]["offset"]["minimum"],
+            0,
+        )
+        self.assertIs(tools.TOOL_HANDLERS["list_skills"], tools.run_list_skills)
+        self.assertIs(tools.TOOL_HANDLERS["load_skill"], tools.run_load_skill)
+
+    def test_skill_handlers_forward_search_and_continuation(self):
+        with (
+            patch.object(tools, "list_skills", return_value="catalog") as catalog,
+            patch.object(tools, "load_skill", return_value="instructions") as load,
+        ):
+            listed = tools.run_list_skills(query="review", offset=2, limit=5)
+            loaded = tools.run_load_skill("review", offset=100)
+
+        self.assertEqual(listed, "catalog")
+        self.assertEqual(loaded, "instructions")
+        catalog.assert_called_once_with(query="review", offset=2, limit=5)
+        load.assert_called_once_with("review", offset=100)
+
     def test_memory_tool_surface_exposes_proposal_and_search_only(self):
         schema_by_name = {schema["name"]: schema for schema in tools.TOOLS}
 

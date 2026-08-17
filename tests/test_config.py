@@ -44,6 +44,45 @@ class ConfigPathTests(unittest.TestCase):
 
         self.assertEqual(resolved, workdir / "custom-home")
 
+    def test_skill_roots_include_defaults_and_ordered_unique_extras(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary).resolve()
+            absolute = workdir.parent / "shared-skills"
+            configured = os.pathsep.join([
+                "extra-skills",
+                str(absolute),
+                "extra-skills",
+            ])
+
+            roots = config.resolve_skill_roots(configured, workdir)
+
+        self.assertEqual(roots, (
+            workdir / "skills",
+            workdir / ".agents" / "skills",
+            workdir / "extra-skills",
+            absolute.resolve(),
+        ))
+
+    def test_skill_roots_and_mcp_path_read_current_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary).resolve()
+            with (
+                patch.object(config, "WORKDIR", workdir),
+                patch.dict(os.environ, {
+                    "SANCHEX_HOME": "state",
+                    "SANCHEX_SKILL_DIRS": "custom-skills",
+                }),
+            ):
+                roots = config.skill_roots()
+                mcp_path = config.mcp_config_path()
+
+        self.assertEqual(roots, (
+            workdir / "skills",
+            workdir / ".agents" / "skills",
+            workdir / "custom-skills",
+        ))
+        self.assertEqual(mcp_path, workdir / "state" / "mcp.json")
+
 
 if __name__ == "__main__":
     unittest.main()

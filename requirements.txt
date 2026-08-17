@@ -1,2 +1,4 @@
 anthropic
+httpx2>=2.5,<3
+mcp>=2,<3
 python-dotenv

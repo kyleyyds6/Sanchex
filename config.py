@@ -27,6 +27,40 @@ def sanchex_home() -> Path:
     return resolve_sanchex_home(os.getenv("SANCHEX_HOME"), WORKDIR)
 
 
+def resolve_skill_roots(value: str | None, workdir: Path) -> tuple[Path, ...]:
+    """解析有序技能根，并去除指向同一路径的重复项。"""
+    candidates = [workdir / "skills", workdir / ".agents" / "skills"]
+    if isinstance(value, str):
+        candidates.extend(
+            Path(item.strip()).expanduser()
+            for item in value.split(os.pathsep)
+            if item.strip()
+        )
+
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate.is_absolute():
+            candidate = workdir / candidate
+        resolved = candidate.resolve()
+        key = str(resolved).casefold() if os.name == "nt" else str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        roots.append(resolved)
+    return tuple(roots)
+
+
+def skill_roots() -> tuple[Path, ...]:
+    """读取当前进程的技能根配置。"""
+    return resolve_skill_roots(os.getenv("SANCHEX_SKILL_DIRS"), WORKDIR)
+
+
+def mcp_config_path() -> Path:
+    """返回当前 Sanchex 运行目录中的 MCP 配置路径。"""
+    return sanchex_home() / "mcp.json"
+
+
 client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"))
 MODEL = os.environ["MODEL_ID"]
 

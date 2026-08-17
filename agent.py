@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -20,7 +21,19 @@ DEFAULT_MAX_ITERATIONS = 20
 MAX_ERROR_MESSAGE_CHARS = 1000
 MAX_AUDIT_FIELD_CHARS = 256
 _TIMEOUT_ERROR = "Error: Timeout (120s)"
+_TIMEOUT_ERROR_PATTERN = re.compile(
+    r"^Error: Timeout \((?P<seconds>(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)s\)$"
+)
 _DEADLINE_MESSAGE = "Maximum execution time reached"
+
+
+def _is_timeout_error(output: str) -> bool:
+    """识别工具层的正数有限超时结果。"""
+    match = _TIMEOUT_ERROR_PATTERN.fullmatch(output)
+    if match is None:
+        return False
+    seconds = float(match.group("seconds"))
+    return math.isfinite(seconds) and seconds > 0
 
 
 @dataclass
@@ -630,7 +643,7 @@ class _ExecutionState:
             )
 
         if output.startswith("Error:"):
-            is_timeout = output == _TIMEOUT_ERROR
+            is_timeout = _is_timeout_error(output)
             failure = _Failure(
                 code="timeout" if is_timeout else "tool_error",
                 tool=tool,

@@ -7,10 +7,11 @@ Install dependencies and start the CLI from the project directory:
 
 ```powershell
 python -m pip install -r requirements.txt
-python main.py
-# Equivalent package entry point:
 python -m sanchex
 ```
+
+Existing integrations may continue to use `python main.py`. It is a
+compatibility launcher that dispatches to the same `sanchex.app` entry point.
 
 ## Architecture
 

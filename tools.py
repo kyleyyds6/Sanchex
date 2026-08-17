@@ -105,15 +105,19 @@ def run_todo_write(todos: list) -> str:
     return f"Updated {len(CURRENT_TODOS)} tasks"
 
 
-def run_subagent(task: str) -> str:
-    """在不导入主 CLI 模块的情况下委派一个专注任务。
+def run_subagent(
+    task: str | None = None,
+    mode: str = "single",
+    tasks: list[dict[str, object]] | None = None,
+) -> str:
+    """在不导入主 CLI 模块的情况下执行受限子任务编排。
 
     导入被刻意延迟：``subagent.py`` 会复用本模块的工具注册表，
     在模块加载时导入会造成循环依赖。
     """
-    from subagent import run_subagent_task
+    from orchestration import run_subagent_request
 
-    return run_subagent_task(task)
+    return run_subagent_request(task=task, mode=mode, tasks=tasks)
 
 
 def run_load_skill(name: str) -> str:
@@ -162,13 +166,38 @@ TOOLS = [
          },
          "required": ["name"],
      }},
-    {"name": "subagent", "description": "Delegate a focused task to a separate agent.",
+    {"name": "subagent", "description": "Delegate bounded read-only subtasks.",
      "input_schema": {
          "type": "object",
          "properties": {
              "task": {"type": "string", "description": "A self-contained task for the subagent."},
+             "mode": {
+                 "type": "string",
+                 "enum": ["single", "parallel", "chain"],
+                 "description": "How to schedule the supplied tasks.",
+             },
+             "tasks": {
+                 "type": "array",
+                 "items": {
+                     "type": "object",
+                     "properties": {
+                         "id": {"type": "string"},
+                         "task": {"type": "string"},
+                         "kind": {
+                             "type": "string",
+                             "enum": [
+                                 "research",
+                                 "implementation_analysis",
+                                 "code_review",
+                             ],
+                         },
+                     },
+                     "required": ["id", "task", "kind"],
+                     "additionalProperties": False,
+                 },
+             },
          },
-         "required": ["task"],
+         "additionalProperties": False,
      }},
 ]
 

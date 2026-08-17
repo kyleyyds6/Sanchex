@@ -526,6 +526,140 @@ class AgentLoopTests(unittest.TestCase):
                     )
         self.assertEqual(fake.messages.calls, [])
 
+    def test_invalid_deadline_is_rejected_before_model_request(self):
+        fake = FakeClient([])
+        config.client = fake
+        for value in (True, False, float("nan"), float("inf"), float("-inf"), "soon"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    agent.agent_loop(
+                        [{"role": "user", "content": "hello"}],
+                        tools=self.ECHO_TOOLS,
+                        handlers={"echo": lambda value: value},
+                        deadline=value,
+                    )
+        self.assertEqual(fake.messages.calls, [])
+
+    def test_deadline_before_first_request_marks_timeout(self):
+        fake = FakeClient([])
+        config.client = fake
+        messages = [{"role": "user", "content": "hello"}]
+        run_state = agent.AgentRunState()
+
+        with patch.object(agent.time, "monotonic", return_value=10.0):
+            result = agent.agent_loop(
+                messages,
+                tools=self.ECHO_TOOLS,
+                handlers={"echo": lambda value: value},
+                deadline=9.0,
+                run_state=run_state,
+            )
+
+        self.assertIs(result, messages)
+        self.assertEqual(fake.messages.calls, [])
+        self.assertTrue(run_state.timed_out)
+        self.assertEqual(run_state.terminal_code, "timeout")
+        self.assertEqual(agent.latest_response_text(messages), "Maximum execution time reached")
+
+    def test_deadline_after_context_build_stops_before_model_request(self):
+        now = [0.0]
+        fake = FakeClient([])
+        config.client = fake
+
+        class ExpiringContext(ConversationContext):
+            def build_request(self, system, messages):
+                request = super().build_request(system, messages)
+                now[0] = 2.0
+                return request
+
+        messages = [{"role": "user", "content": "hello"}]
+        run_state = agent.AgentRunState()
+        with patch.object(agent.time, "monotonic", side_effect=lambda: now[0]):
+            agent.agent_loop(
+                messages,
+                tools=self.ECHO_TOOLS,
+                handlers={"echo": lambda value: value},
+                deadline=1.0,
+                run_state=run_state,
+                context=ExpiringContext(),
+            )
+
+        self.assertEqual(fake.messages.calls, [])
+        self.assertTrue(run_state.timed_out)
+        self.assertEqual(run_state.terminal_code, "timeout")
+
+    def test_late_model_response_is_timeout_and_text_does_not_win(self):
+        now = [0.0]
+
+        class LateMessages:
+            def __init__(self):
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                now[0] = 2.0
+                return response([text_block("late response")], "end_turn")
+
+        message_api = LateMessages()
+        config.client = SimpleNamespace(messages=message_api)
+        messages = [{"role": "user", "content": "hello"}]
+        run_state = agent.AgentRunState()
+
+        with patch.object(agent.time, "monotonic", side_effect=lambda: now[0]):
+            agent.agent_loop(
+                messages,
+                tools=self.ECHO_TOOLS,
+                handlers={"echo": lambda value: value},
+                deadline=1.0,
+                run_state=run_state,
+            )
+
+        self.assertEqual(len(message_api.calls), 1)
+        self.assertTrue(run_state.timed_out)
+        self.assertEqual(run_state.terminal_code, "timeout")
+        self.assertEqual(agent.latest_response_text(messages), "Maximum execution time reached")
+        self.assertNotEqual(agent.latest_response_text(messages), "late response")
+
+    def test_deadline_after_tool_response_preserves_every_tool_id(self):
+        now = [0.0]
+        handler_calls = []
+
+        class LateToolMessages:
+            def __init__(self):
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                now[0] = 2.0
+                return response([
+                    tool_block("t1", "echo", {"value": "one"}),
+                    tool_block("t2", "echo", {"value": "two"}),
+                    tool_block("t3", "echo", {"value": "three"}),
+                ], "tool_use")
+
+        message_api = LateToolMessages()
+        config.client = SimpleNamespace(messages=message_api)
+        messages = [{"role": "user", "content": "hello"}]
+        run_state = agent.AgentRunState()
+
+        with patch.object(agent.time, "monotonic", side_effect=lambda: now[0]):
+            agent.agent_loop(
+                messages,
+                tools=self.ECHO_TOOLS,
+                handlers={"echo": lambda value: handler_calls.append(value) or value},
+                deadline=1.0,
+                run_state=run_state,
+            )
+
+        results = self.result_blocks(messages)
+        self.assertEqual([item["tool_use_id"] for item in results], ["t1", "t2", "t3"])
+        self.assertEqual(self.payload(results[0])["code"], "timeout")
+        self.assertEqual(self.payload(results[1])["code"], "batch_aborted")
+        self.assertEqual(self.payload(results[2])["code"], "batch_aborted")
+        self.assertEqual(handler_calls, [])
+        self.assertEqual(len(message_api.calls), 1)
+        self.assertTrue(run_state.timed_out)
+
     def test_audit_redacts_inputs_and_truncates_error_messages(self):
         audit = []
         secret = "secret-token"

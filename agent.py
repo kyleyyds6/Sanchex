@@ -1,4 +1,6 @@
 import json
+import math
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -18,6 +20,17 @@ DEFAULT_MAX_ITERATIONS = 20
 MAX_ERROR_MESSAGE_CHARS = 1000
 MAX_AUDIT_FIELD_CHARS = 256
 _TIMEOUT_ERROR = "Error: Timeout (120s)"
+_DEADLINE_MESSAGE = "Maximum execution time reached"
+
+
+@dataclass
+class AgentRunState:
+    """调用方持有的有界终态元数据；不改变 ``agent_loop`` 返回类型。"""
+
+    terminal_code: str | None = None
+    message: str = ""
+    iteration: int = 0
+    timed_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -83,6 +96,41 @@ def _failure_tool_result(failure: _Failure) -> dict[str, Any]:
     }
 
 
+def _append_terminal_event(
+    messages: list[dict[str, Any]],
+    failure: _Failure,
+    **extra: object,
+) -> None:
+    payload = _failure_payload(failure)
+    payload.update(extra)
+    messages.append({
+        "role": "user",
+        "content": [{
+            "type": "text",
+            "text": json.dumps(
+                payload,
+                ensure_ascii=True,
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+        }],
+    })
+
+
+def _set_run_state(
+    run_state: AgentRunState | None,
+    failure: _Failure,
+    *,
+    timed_out: bool,
+) -> None:
+    if run_state is None:
+        return
+    run_state.terminal_code = failure.code
+    run_state.message = _bounded_message(failure.message)
+    run_state.iteration = failure.iteration
+    run_state.timed_out = timed_out
+
+
 def _block_type(block: object) -> str | None:
     value = _block_value(block, "type")
     return value if isinstance(value, str) else None
@@ -128,9 +176,9 @@ def latest_response_text(messages: list[dict[str, Any]]) -> str | None:
                 if (
                     isinstance(payload, dict)
                     and payload.get("status") == "error"
-                    and payload.get("code") == "loop_limit"
+                    and payload.get("code") in {"loop_limit", "timeout"}
                 ):
-                    return _bounded_message(payload.get("message", "Loop limit reached"))
+                    return _bounded_message(payload.get("message", "Agent execution stopped"))
 
     for message in reversed(messages):
         if message.get("role") != "assistant":
@@ -231,6 +279,8 @@ class _ExecutionState:
         handlers: Mapping[str, Callable[..., str]],
         audit_log: list[dict[str, Any]] | None,
         context: ConversationContext | None,
+        deadline: float | None,
+        run_state: AgentRunState | None,
     ) -> None:
         self.schemas = {
             tool["name"]: tool.get("input_schema", {})
@@ -240,8 +290,24 @@ class _ExecutionState:
         self.handlers = handlers
         self.audit_log = audit_log
         self.context = context
+        self.deadline = deadline
+        self.run_state = run_state
         self.seen_ids: set[str] = set()
         self.attempts: dict[tuple[str, str], tuple[int, bool]] = {}
+
+    def deadline_expired(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
+
+    def mark_deadline(self, iteration: int) -> _Failure:
+        failure = _Failure(
+            code="timeout",
+            tool=None,
+            tool_use_id=None,
+            message=_DEADLINE_MESSAGE,
+            iteration=iteration,
+        )
+        _set_run_state(self.run_state, failure, timed_out=True)
+        return failure
 
     def _audit(
         self,
@@ -271,7 +337,7 @@ class _ExecutionState:
             "output_size": output_size,
         })
 
-    def record_loop_limit(self, failure: _Failure) -> None:
+    def record_terminal(self, failure: _Failure) -> None:
         self._audit(
             iteration=failure.iteration,
             batch_index=None,
@@ -326,6 +392,36 @@ class _ExecutionState:
             if failure is not None:
                 cause = failure
         return results
+
+    def _deadline_result(
+        self,
+        block: object,
+        iteration: int,
+        batch_index: int,
+        phases: list[str],
+        signature: tuple[str, str] | None = None,
+        attempt_number: int | None = None,
+        *,
+        output_size: int = 0,
+    ) -> tuple[dict[str, Any], _Failure]:
+        failure = _Failure(
+            code="timeout",
+            tool=_block_name(block),
+            tool_use_id=_block_id(block),
+            message=_DEADLINE_MESSAGE,
+            iteration=iteration,
+        )
+        _set_run_state(self.run_state, failure, timed_out=True)
+        return self._failed(
+            block,
+            failure,
+            phases,
+            batch_index,
+            signature,
+            attempt_number,
+            decision="terminated",
+            output_size=output_size,
+        )
 
     def _execute_one(
         self,
@@ -429,6 +525,11 @@ class _ExecutionState:
             )
         phases.append("validated")
 
+        if self.deadline_expired():
+            return self._deadline_result(
+                block, iteration, batch_index, phases, signature, attempt_number
+            )
+
         try:
             blocked = trigger_hooks("PreToolUse", block)
         except Exception:
@@ -465,6 +566,11 @@ class _ExecutionState:
             )
         phases.append("authorized")
 
+        if self.deadline_expired():
+            return self._deadline_result(
+                block, iteration, batch_index, phases, signature, attempt_number
+            )
+
         try:
             output = str(handler(**dict(raw_input)))
         except Exception:
@@ -479,6 +585,17 @@ class _ExecutionState:
                 block, failure, phases, batch_index, signature, attempt_number
             )
         phases.append("executed")
+
+        if self.deadline_expired():
+            return self._deadline_result(
+                block,
+                iteration,
+                batch_index,
+                phases,
+                signature,
+                attempt_number,
+                output_size=len(output),
+            )
 
         try:
             trigger_hooks("PostToolUse", block, output)
@@ -500,6 +617,17 @@ class _ExecutionState:
                 output_size=len(output),
             )
         phases.append("post_hook")
+
+        if self.deadline_expired():
+            return self._deadline_result(
+                block,
+                iteration,
+                batch_index,
+                phases,
+                signature,
+                attempt_number,
+                output_size=len(output),
+            )
 
         if output.startswith("Error:"):
             is_timeout = output == _TIMEOUT_ERROR
@@ -629,6 +757,8 @@ def agent_loop(
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
     audit_log: list[dict[str, Any]] | None = None,
     context: ConversationContext | None = None,
+    deadline: float | None = None,
+    run_state: AgentRunState | None = None,
 ) -> list[dict[str, Any]]:
     """运行代理，直到它产生非工具响应或达到迭代预算。"""
     if (
@@ -637,6 +767,22 @@ def agent_loop(
         or max_iterations <= 0
     ):
         raise ValueError("max_iterations must be a positive integer")
+    if (
+        deadline is not None
+        and (
+            not isinstance(deadline, (int, float))
+            or isinstance(deadline, bool)
+            or not math.isfinite(deadline)
+        )
+    ):
+        raise ValueError("deadline must be a finite number or None")
+    if run_state is not None and not isinstance(run_state, AgentRunState):
+        raise TypeError("run_state must be an AgentRunState or None")
+    if run_state is not None:
+        run_state.terminal_code = None
+        run_state.message = ""
+        run_state.iteration = 0
+        run_state.timed_out = False
 
     run_setup_hooks()
     if system is None:
@@ -655,6 +801,8 @@ def agent_loop(
             max_iterations=max_iterations,
             audit_log=audit_log,
             context=context,
+            deadline=float(deadline) if deadline is not None else None,
+            run_state=run_state,
         )
 
 
@@ -669,12 +817,27 @@ def _agent_loop(
     max_iterations: int,
     audit_log: list[dict[str, Any]] | None,
     context: ConversationContext | None,
+    deadline: float | None,
+    run_state: AgentRunState | None,
 ) -> list[dict[str, Any]]:
     """驱动模型响应和工具调用，直到收到最终响应或达到预算。"""
-    state = _ExecutionState(tools, handlers, audit_log, context)
+    state = _ExecutionState(
+        tools,
+        handlers,
+        audit_log,
+        context,
+        deadline,
+        run_state,
+    )
     iteration = 0
 
     while True:
+        if state.deadline_expired():
+            failure = state.mark_deadline(iteration)
+            _append_terminal_event(messages, failure)
+            state.record_terminal(failure)
+            return messages
+
         if iteration >= max_iterations:
             failure = _Failure(
                 code="loop_limit",
@@ -683,24 +846,18 @@ def _agent_loop(
                 message="Maximum model iterations reached",
                 iteration=iteration,
             )
-            limit_payload = _failure_payload(failure)
-            limit_payload["max_iterations"] = max_iterations
-            messages.append({
-                "role": "user",
-                "content": [{
-                    "type": "text",
-                    "text": json.dumps(
-                        limit_payload,
-                        ensure_ascii=True,
-                        separators=(",", ":"),
-                        sort_keys=True,
-                    ),
-                }],
-            })
-            state.record_loop_limit(failure)
+            _set_run_state(run_state, failure, timed_out=False)
+            _append_terminal_event(
+                messages,
+                failure,
+                max_iterations=max_iterations,
+            )
+            state.record_terminal(failure)
             return messages
 
         iteration += 1
+        if run_state is not None:
+            run_state.iteration = iteration
         if context is None:
             request_system = system
             request_messages = messages
@@ -708,6 +865,12 @@ def _agent_loop(
             request = context.build_request(system, messages)
             request_system = request.system
             request_messages = request.messages
+
+        if state.deadline_expired():
+            failure = state.mark_deadline(iteration)
+            _append_terminal_event(messages, failure)
+            state.record_terminal(failure)
+            return messages
 
         response = config.client.messages.create(
             model=model,
@@ -718,8 +881,27 @@ def _agent_loop(
         )
         messages.append({"role": "assistant", "content": response.content})
 
+        if state.deadline_expired():
+            if response.stop_reason == "tool_use":
+                tool_blocks = [
+                    block
+                    for block in response.content
+                    if _block_type(block) == "tool_use"
+                ]
+                results = state.execute_batch(tool_blocks, iteration)
+                messages.append({"role": "user", "content": results})
+            failure = state.mark_deadline(iteration)
+            _append_terminal_event(messages, failure)
+            state.record_terminal(failure)
+            return messages
+
         if response.stop_reason != "tool_use":
             force = trigger_hooks("Stop", messages)
+            if state.deadline_expired():
+                failure = state.mark_deadline(iteration)
+                _append_terminal_event(messages, failure)
+                state.record_terminal(failure)
+                return messages
             if force:
                 messages.append({"role": "user", "content": force})
                 continue
@@ -730,3 +912,14 @@ def _agent_loop(
         ]
         results = state.execute_batch(tool_blocks, iteration)
         messages.append({"role": "user", "content": results})
+        if run_state is not None and run_state.timed_out:
+            failure = _Failure(
+                code="timeout",
+                tool=None,
+                tool_use_id=None,
+                message=run_state.message or _DEADLINE_MESSAGE,
+                iteration=iteration,
+            )
+            _append_terminal_event(messages, failure)
+            state.record_terminal(failure)
+            return messages

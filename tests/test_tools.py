@@ -1,9 +1,11 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import orchestration
 import tools
 from context import DEFAULT_TOOL_OUTPUT_CHARS
 
@@ -58,6 +60,61 @@ class ToolOutputBudgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(tools, "WORKDIR", Path(temporary)):
                 self.assertEqual(tools.run_glob("*.missing"), "(no matches)")
+
+    def test_subagent_schema_preserves_legacy_and_strict_multi_task_inputs(self):
+        schema = next(tool for tool in tools.TOOLS if tool["name"] == "subagent")
+        input_schema = schema["input_schema"]
+        properties = input_schema["properties"]
+
+        self.assertEqual(set(properties), {"task", "mode", "tasks"})
+        self.assertTrue(input_schema["additionalProperties"] is False)
+        self.assertEqual(
+            properties["mode"]["enum"],
+            ["single", "parallel", "chain"],
+        )
+        item_schema = properties["tasks"]["items"]
+        self.assertEqual(set(item_schema["properties"]), {"id", "task", "kind"})
+        self.assertEqual(set(item_schema["required"]), {"id", "task", "kind"})
+        self.assertTrue(item_schema["additionalProperties"] is False)
+        serialized = json.dumps(schema)
+        for forbidden in ("policy", "allowed_tools", "deadline", "max_iterations"):
+            self.assertNotIn(forbidden, serialized)
+        self.assertIs(tools.TOOL_HANDLERS["subagent"], tools.run_subagent)
+
+    def test_subagent_handler_forwards_legacy_and_structured_shapes(self):
+        structured = [{
+            "id": "one",
+            "task": "inspect",
+            "kind": "code_review",
+        }]
+        with patch.object(
+            orchestration,
+            "run_subagent_request",
+            return_value="bounded-json",
+        ) as adapter:
+            legacy = tools.run_subagent("inspect")
+            modern = tools.run_subagent(mode="parallel", tasks=structured)
+
+        self.assertEqual(legacy, "bounded-json")
+        self.assertEqual(modern, "bounded-json")
+        self.assertEqual(adapter.call_args_list[0].kwargs, {
+            "task": "inspect",
+            "mode": "single",
+            "tasks": None,
+        })
+        self.assertEqual(adapter.call_args_list[1].kwargs, {
+            "task": None,
+            "mode": "parallel",
+            "tasks": structured,
+        })
+
+    def test_subagent_handler_returns_structured_validation_failure(self):
+        output = tools.run_subagent()
+        payload = json.loads(output)
+
+        self.assertLessEqual(len(output), orchestration.MAX_AGGREGATE_CHARS)
+        self.assertEqual(payload["status"], "policy_rejected")
+        self.assertEqual(payload["code"], "invalid_request")
 
 
 if __name__ == "__main__":

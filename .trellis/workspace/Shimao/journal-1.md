@@ -173,3 +173,25 @@ Moved the runtime into a canonical capability package, introduced independent ma
 ### Status
 
 [OK] **Completed**
+
+
+## Session 8: Migrate tests and external callers
+
+**Date**: 2026-08-18
+**Task**: Migrate tests and external callers
+**Branch**: `master`
+
+### Summary
+
+Migrated repository-controlled tests to canonical sanchex imports, added an AST guard for legacy-root imports, preserved compatibility aliases and CLI dispatch, and documented the canonical invocation.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7426a62` | (see git log) |
+| `f0086fe` | (see git log) |
+
+### Status
+
+[OK] **Completed**

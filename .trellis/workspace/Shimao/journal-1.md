@@ -72,3 +72,25 @@ Implemented budget-aware request compaction, durable summaries, prioritized tool
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: Configure Sanchex runtime directory
+
+**Date**: 2026-08-17
+**Task**: Configure Sanchex runtime directory
+**Branch**: `master`
+
+### Summary
+
+Moved Sanchex session state to a configurable .sanchex runtime root, added legacy read migration, tests, dotenv example, and executable backend contracts.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `83ff638` | (see git log) |
+| `5a4173a` | (see git log) |
+
+### Status
+
+[OK] **Completed**

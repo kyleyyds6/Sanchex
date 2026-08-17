@@ -118,10 +118,10 @@ event, review, and retrieval contract.
 
 ### 1. Scope / Trigger
 
-Use this contract when moving runtime code, adding an agent capability, changing
-a tool registry, or altering either model/tool loop. It prevents compatibility
-aliases, agent lifecycle policy, and tool availability from becoming coupled
-again.
+Use this contract when moving runtime code, changing repository-controlled
+imports or invocation guidance, adding an agent capability, changing a tool
+registry, or altering either model/tool loop. It prevents compatibility aliases,
+agent lifecycle policy, and tool availability from becoming coupled again.
 
 ### 2. Signatures
 
@@ -146,6 +146,12 @@ assert agent is sanchex.agents.main.loop
 - Canonical implementation modules live under `sanchex/`. Root modules contain
   only script forwarding or `sys.modules` identity aliases; they never hold a
   second copy of mutable globals.
+- Repository-controlled production modules, ordinary tests, and documentation
+  examples import canonical `sanchex.*` names. Legacy root names appear only in
+  forwarding shims and explicit compatibility assertions.
+- Tests may consume stable public exports from a capability package, but mocks
+  and monkeypatches target the concrete canonical owner where runtime code
+  performs the lookup.
 - `python main.py` and `python -m sanchex` call the same
   `sanchex.app.run_cli` composition root.
 - Main and subagent loop modules each own their run state, execution state,
@@ -170,6 +176,7 @@ assert agent is sanchex.agents.main.loop
 | String/non-collection subagent allowlist | Raise `ValueError`; build no leaf registry. |
 | Unknown or forbidden subagent tool | Raise `ValueError` naming only bounded tool names; run no leaf model call. |
 | Root and canonical module are different objects | Compatibility test fails; do not work around it with duplicated state synchronization. |
+| A canonical source or ordinary test imports a legacy root name | The AST package-structure test reports the repository-relative path, line, and legacy root; migrate the consumer to the canonical owner. |
 | Either loop imports the other owner | Static architecture test fails. |
 | Same contract input yields different wire result | Contract test fails; decide explicitly whether behavior should migrate before changing either side. |
 
@@ -177,17 +184,24 @@ assert agent is sanchex.agents.main.loop
 
 - Good: a new main-only tool is added as one definition, appears in aligned
   main snapshots, and remains absent from both leaf registries.
-- Base: old `import tools` and new `import sanchex.tools.registry` return the
-  same module object and observe the same patched `WORKDIR` and registries.
+- Base: the dedicated compatibility test proves old `import tools` and new
+  `import sanchex.tools.registry` return the same module object and observe the
+  same patched `WORKDIR` and registries.
 - Bad: a generic loop with `is_subagent` branches, a shared loop base class with
   lifecycle overrides, filtering MCP-merged main tools for leaves, or a root
   compatibility file that uses `from ... import *` and duplicates globals.
+- Bad: an ordinary test uses `import tools`, or patches a package re-export
+  instead of the canonical module that owns the runtime lookup.
 
 ### 6. Tests Required
 
-- `tests/test_package_structure.py`: every legacy/canonical module pair has
-  object identity, both entry points share the app, public types belong to
-  capability modules, and the leaf registry does not reference main registry.
+- `tests/test_package_structure.py`: assert the exact 13-name legacy alias set,
+  every legacy/canonical pair's object identity, both entry points, public type
+  ownership, and leaf-registry independence. Its AST guard scans
+  `sanchex/**/*.py` and ordinary `tests/test*.py`, excluding only this dedicated
+  compatibility test, and rejects absolute `import`/`from` statements plus
+  literal positional `importlib.import_module(...)` and `__import__(...)`
+  calls that name a legacy root.
 - `tests/test_agent_interfaces.py`: one-turn/one-task facades and static loop
   import independence.
 - `tests/test_agent_contracts.py`: run the same failed batch, deadline,
@@ -211,6 +225,21 @@ Correct: use independent entry points and independently declared registries.
 main = MainAgent(tools=main_tools, handlers=main_handlers)
 leaf = Subagent()
 result = leaf.run(SubagentTask(task=task, allowed_tools=allowed))
+```
+
+Wrong: make a business test depend on compatibility imports or patch a facade
+that does not own the runtime lookup.
+
+```python
+import tools
+from context import ConversationContext
+```
+
+Correct: import the public value canonically and patch the concrete owner.
+
+```python
+from sanchex.context import ConversationContext
+from sanchex.tools import registry as tools
 ```
 
 ## Hook Lifecycle And Order

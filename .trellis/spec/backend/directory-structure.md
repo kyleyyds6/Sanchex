@@ -69,6 +69,13 @@ recursively.
 
 ## Import Direction
 
+- Repository-controlled consumers, including `sanchex/` modules, ordinary
+  tests, and documentation examples, import canonical `sanchex.*` names. Root
+  module names are reserved for the forwarding shims and the dedicated
+  compatibility assertions in `tests/test_package_structure.py`.
+- Tests may import stable public values from a capability package facade, but a
+  mock or monkeypatch must target the concrete canonical module where runtime
+  code looks up the mutable collaborator.
 - `sanchex.app` assembles runtime capabilities; reusable packages must not
   import the application or terminal loop.
 - Main and subagent loops may share lower-level context/tool mechanics, but

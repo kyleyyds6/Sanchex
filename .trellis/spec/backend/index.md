@@ -1,15 +1,16 @@
 # Sanchex Backend Guidelines
 
-Sanchex is a synchronous Python coding agent. Its runtime modules live at the
-repository root, and its standard-library test modules live under `tests/`. These
-guidelines describe the behavior and boundaries that exist in this repository;
-they are not a proposal for a different package or web-service architecture.
+Sanchex is a synchronous Python coding agent. Its canonical runtime lives in
+the root-level `sanchex/` package, compatibility modules live at the repository
+root, and standard-library tests live under `tests/`. These guidelines describe
+the behavior and boundaries that exist in this repository; they are not a
+proposal for a web-service architecture.
 
 ## Guidelines Index
 
 | Guide | Use it for |
 | --- | --- |
-| [Directory Structure](./directory-structure.md) | Root modules, test placement, ownership, imports, and naming. |
+| [Directory Structure](./directory-structure.md) | Capability packages, compatibility modules, test placement, imports, and naming. |
 | [Runtime Architecture](./runtime-architecture.md) | Model/tool flow, lifecycle hooks, setup, skills, and subagents. |
 | [Context Management](./context-management.md) | Request budgets, summaries, tool output limits, file events, and session recovery. |
 | [Structured Memory](./structured-memory.md) | Cross-session memory events, review lifecycle, retrieval, provenance, and prompt injection. |
@@ -22,8 +23,8 @@ guidance is intentionally not included.
 
 ## Pre-Development Checklist
 
-- Identify the owning root module in [Directory Structure](./directory-structure.md)
-  before adding a file or putting more behavior in `tools.py` or `hooks.py`.
+- Identify the owning capability package in [Directory Structure](./directory-structure.md)
+  before adding a file or growing a registry or lifecycle module.
 - Read [Runtime Architecture](./runtime-architecture.md) for any change that
   touches `agent_loop`, a tool, a hook, skill discovery, setup, or a subagent.
 - Read [Context Management](./context-management.md) before changing request
@@ -42,9 +43,12 @@ guidance is intentionally not included.
 
 ## Quality Check
 
-- `tools.TOOLS` and `tools.TOOL_HANDLERS` contain matching names for every new
-  tool, and the restricted subagent set still excludes `subagent` and both
-  memory tools.
+- Every main tool is one `ToolDefinition`, the generated `TOOLS` and
+  `TOOL_HANDLERS` names match, and the independent subagent catalog still
+  excludes delegation, mutation, memory, and MCP tools.
+- Main and subagent loop modules do not import or call one another; comparable
+  wire-level behavior is protected by contract tests instead of shared control
+  flow.
 - Hook registration order remains intentional: permission checks run before
   logging, and a non-`None` hook result still blocks the operation.
 - New tests restore `skills.SKILL_REGISTRY`, `config.SYSTEM`, and any other

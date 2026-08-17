@@ -2,26 +2,32 @@
 
 ## Repository Shape
 
-The backend is a flat, single-repository Python runtime. There is no `src/`
-package, route directory, service directory, ORM directory, or migration tree.
-Keep the existing root-module shape unless a separate task deliberately plans a
-package migration.
+The backend is a single-repository Python runtime whose canonical code lives in
+the root-level `sanchex/` package. There is no `src/` install requirement,
+route directory, service directory, ORM directory, or migration tree. Root
+Python modules are compatibility aliases and must not regain implementation
+ownership.
 
 ```text
 .
-├── agent.py
-├── config.py
-├── context.py
-├── hooks.py
-├── main.py
-├── memory_store.py
-├── mcp_runtime.py
-├── orchestration.py
-├── session_store.py
-├── skills.py
-├── state.py
-├── subagent.py
-├── tools.py
+├── main.py                    # legacy CLI entry
+├── agent.py ... tools.py      # legacy module-identity aliases
+├── sanchex/
+│   ├── __main__.py
+│   ├── app.py                 # composition root and interactive loop
+│   ├── config.py
+│   ├── agents/
+│   │   ├── main/              # MainAgent plus independent main loop
+│   │   └── subagent/          # Subagent plus independent leaf loop
+│   ├── cli/                   # memory command and session helpers
+│   ├── context/               # conversation facade, budget, safety
+│   ├── memory/                # models, runtime, codec, projection, store
+│   ├── mcp/                   # config, result normalization, runtime
+│   ├── orchestration/         # models, policy, adapter, scheduler runtime
+│   ├── tools/                 # definitions, implementations, registries
+│   ├── hooks/
+│   ├── sessions/
+│   └── skills/
 ├── .env.example
 ├── requirements.txt
 ├── tests/
@@ -39,7 +45,7 @@ package migration.
 
 `config.skill_roots()` returns the optional `<WORKDIR>/skills`,
 `<WORKDIR>/.agents/skills`, and `SANCHEX_SKILL_DIRS` roots in precedence order.
-`skills.py` reads one `SKILL.md` from each sorted immediate child directory;
+`sanchex.skills.catalog` reads one `SKILL.md` from each sorted immediate child directory;
 skill roots are not Python packages and the workspace is never searched
 recursively.
 
@@ -47,47 +53,43 @@ recursively.
 
 | Module | Responsibility and boundary |
 | --- | --- |
-| `main.py` | Terminal setup, input loop, user history, and final text printing. It is the CLI entry point, not a reusable service layer. |
-| `agent.py` | Reusable synchronous Anthropic conversation/tool loop. It receives tool schemas and handlers by injection. |
-| `orchestration.py` | Bounded subtask request validation, `single`/`parallel`/`chain` scheduling, recursion state, aggregation, and model-facing JSON serialization. It does not own a model loop or persistence. |
-| `context.py` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events. It does not own the loop or CLI. |
-| `session_store.py` | Versioned, bounded, atomic JSON persistence for session summary and file-event state. |
-| `memory_store.py` | Structured cross-session memory events, reducer, review transitions, deterministic retrieval, Markdown projection, and process-local runtime scope. |
-| `mcp_runtime.py` | Strict local MCP configuration, official SDK transport/session ownership, bounded discovery and invocation, namespaced main-agent registry snapshots, result normalization, and shutdown. Async SDK details do not escape its synchronous handler interface. |
-| `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
-| `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
-| `skills.py` | Ordered multi-root `SKILL.md` discovery, isolated parsing, bounded metadata indexing/system-prompt preview, paged search, and chunked on-demand loading. |
-| `subagent.py` | One restricted leaf-agent execution, allowlisted schema/handler construction, structured leaf results, and the legacy text adapter. It reuses `agent_loop`; it does not own a second loop. |
-| `config.py` | Import-time environment loading, working directory, configurable Sanchex home, Anthropic client, model ID, and mutable system prompt. |
-| `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
+| `sanchex/app.py` | Composition root, terminal loop, MCP/memory/session lifecycle, and final output. CLI parsing details live under `sanchex/cli/`. |
+| `sanchex/agents/main/` | `MainAgent`, `MainTurn`, and the complete main synchronous model/tool loop. |
+| `sanchex/agents/subagent/` | `Subagent`, `SubagentTask`, leaf policy/context isolation, and a complete loop that does not import the main loop or its run state. |
+| `sanchex/orchestration/` | Immutable result models, bounded policy, model adapter/serialization, and deterministic `single`/`parallel`/`chain` scheduling. It owns no persistence. |
+| `sanchex/context/` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events behind `ConversationContext`. |
+| `sanchex/sessions/store.py` | Versioned, bounded, atomic JSON persistence. Keep it cohesive as the session consistency boundary. |
+| `sanchex/memory/` | Immutable models, runtime scope, safe codecs, projections, and `MemoryStore`. Event replay/mutation stays behind the store facade. |
+| `sanchex/mcp/` | Pure config/result adapters plus `MCPRuntime`, which owns the SDK connection thread and shutdown sequence. |
+| `sanchex/tools/` | Tool implementations, `ToolDefinition`, and separately declared main/subagent registries. |
+| `sanchex/hooks/` | Lifecycle callback registry, setup guard, permission policy, console output, and stop summaries. |
+| `sanchex/skills/` | Ordered multi-root Skill discovery, bounded indexing/search, and chunked loading. |
+| Root `*.py` modules | Compatibility module aliases. They may forward entry or identity but must not contain a second implementation. |
 | `tests/` | Standard-library `unittest` cases split by runtime area. |
 
 ## Import Direction
 
-- `main.py` may assemble the runtime by importing `agent`, `hooks`, and
-  `tools`; reusable modules must not import the CLI entry point.
-- `agent.py` owns the loop and uses hook/config interfaces. It should not take
-  terminal input or discover files directly.
-- `context.py` and `session_store.py` are lower-level helpers. The CLI assembles
-  them; neither module imports `main.py`, and `context.py` does not import
-  `agent.py` or `tools.py`.
-- `memory_store.py` may reuse `context.redact_sensitive_text`, but it imports
-  neither the CLI, model loop, tools, nor subagent modules. `main.py` assembles
-  it, `tools.py` uses only its runtime accessor, and `context.py` never parses
-  memory events.
-- `main.py` composes `mcp_runtime.MCPRuntime` with the built-in schemas and
-  handlers. `mcp_runtime.py` may import lower-level output bounds from
-  `context.py`, but it must not import `main.py`, `agent.py`, or the restricted
-  subagent registries.
-- The subtask path is `tools.run_subagent` (lazy import) -> `orchestration` ->
-  `subagent` -> `agent`. `subagent.py` imports the completed registries from
-  `tools.py`, so `tools.py` must not import either orchestration module at
-  module-load time. `orchestration.py` must not import `main.py`.
-- `skills.py` may update `config.SYSTEM` during setup, but skill discovery does
-  not belong in `main.py` or in an individual tool handler.
-- Put a new independent concern in its own root module rather than silently
-  growing a catch-all registry or lifecycle module. If a change crosses these
-  boundaries, document the import direction in its task design.
+- `sanchex.app` assembles runtime capabilities; reusable packages must not
+  import the application or terminal loop.
+- Main and subagent loops may share lower-level context/tool mechanics, but
+  neither loop may import, call, inherit from, or reuse the other's loop or run
+  state. Wire-level compatibility belongs in contract tests.
+- `context`, `memory`, `mcp`, and `sessions` are lower-level capabilities. They
+  must not import CLI or agent-loop modules.
+- `MemoryStore`, `SessionStore`, and `MCPRuntime` remain deep facades over
+  persistence or resource lifecycle. Do not expose intermediate mutable state
+  merely to make their files smaller.
+- `sanchex.tools.main_registry` explicitly declares all main tools.
+  `subagent_registry` explicitly declares its smaller catalog and must not
+  import or filter the main registry. MCP tools merge only into a main-run
+  snapshot.
+- The subtask path is main delegation handler -> orchestration runtime ->
+  `Subagent.run` -> the independent subagent loop. Orchestration must not import
+  `sanchex.app` or session persistence.
+- `sanchex.skills.catalog` may update `config.SYSTEM` during setup, but skill
+  discovery does not belong in the app or individual tool handlers.
+- Put a new independent concern in its owning capability package. Avoid both a
+  catch-all module and placeholder files with no meaningful responsibility.
 
 ## Naming And Placement
 
@@ -102,11 +104,10 @@ recursively.
 
 ## Examples And Anti-Patterns
 
-Good local boundaries are `agent.agent_loop` (injected dependencies),
-`orchestration.orchestrate_subtasks` (policy and scheduling),
-`subagent.execute_subagent_task` (one leaf over the shared loop), and
-`skills.setup_skills` (one setup operation for skill discovery), and
-`memory_store.MemoryStore` (one event-store owner). Avoid putting terminal
-prompts in `agent.py`, parsing JSONL in `main.py` or `context.py`, importing
-`main.py` from a reusable module, or adding an entry to only one of the two
-tool registries.
+Good local boundaries are `MainAgent.run(MainTurn)`,
+`Subagent.run(SubagentTask)`, `orchestrate_subtasks`, `MemoryStore`, and
+`MCPRuntime`. `ToolDefinition` keeps each schema and handler together, while
+the two registry builders decide availability independently. Avoid putting
+terminal prompts in either loop, parsing JSONL in the app/context package,
+importing the app from a reusable module, sharing a loop through mode flags, or
+adding a tool schema without its handler.

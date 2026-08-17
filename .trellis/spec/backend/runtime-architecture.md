@@ -5,43 +5,49 @@
 The runtime is synchronous and uses a mutable message list as the conversation
 context:
 
-1. `main.py` calls `trigger_hooks("Setup")`, loads optional MCP tools,
+1. `sanchex.app` calls `trigger_hooks("Setup")`, loads optional MCP tools,
    synchronizes the generated memory Markdown, and opens a one-shot or
    explicitly named session.
 2. An exact `/memory` command is executed directly by the CLI before hooks,
-   model history, or `agent_loop`. For an ordinary query, `main.py` calls
+   model history, or either agent loop. For an ordinary query, the app calls
    `trigger_hooks("UserPromptSubmit", query)`, replaces the request-scoped
    relevant-memory block, and appends a user message.
-3. `main.py` invokes `agent.agent_loop` with the merged runtime tools and
-   handlers, including the two model-visible memory adapters, and the session's
-   `ConversationContext`.
-4. `agent_loop` selects the shared `config.SYSTEM` and `config.MODEL` defaults,
-   enters `hooks.agent_context`, and delegates to `_agent_loop`.
-5. `_agent_loop` builds a bounded request copy when context management is
+3. The app constructs `MainAgent` with the merged runtime tools and handlers,
+   including the two model-visible memory adapters, then calls
+   `MainAgent.run(MainTurn(...))` with the session's `ConversationContext`.
+4. The main loop selects `config.SYSTEM` and `config.MODEL` defaults, enters
+   `hooks.agent_context`, and owns the complete main-agent lifecycle.
+5. The loop builds a bounded request copy when context management is
    enabled, then calls `config.client.messages.create`. A non-tool response
    triggers the `Stop` hooks and returns; a tool response is converted into
    tool-result messages in the original history and the model is called again.
 6. For each tool block, `PreToolUse` runs before the handler and `PostToolUse`
    runs after it. A blocker becomes the tool-result content and the handler is
    skipped.
-7. `main.py` prints text blocks from the last assistant message and atomically
+7. The app prints text blocks from the last assistant message and atomically
    saves the bounded summary and file-operation metadata under the configured
    Sanchex runtime directory.
 
-The agent loop and every handler boundary remain synchronous. The only async
-exception is private to `mcp_runtime.py`: one daemon thread owns one asyncio
-loop and all external MCP SDK contexts. No asyncio object escapes into
-`agent_loop`, and the runtime still has no HTTP route, queue, or database
+Both agent loops and every handler boundary remain synchronous. The only async
+exception is private to `sanchex.mcp.runtime`: one daemon thread owns one
+asyncio loop and all external MCP SDK contexts. No asyncio object escapes into
+either loop, and the runtime still has no HTTP route, queue, or database
 transaction.
 
-## Shared Agent Loop
+## Independent Agent Loops
 
-`agent.agent_loop(messages, *, tools, handlers, system=None, model=None,
-max_tokens=8000, agent_name="main", max_iterations=20, audit_log=None,
-context=None, deadline=None, run_state=None)` is the reusable boundary. Pass tool schemas and callables
-explicitly so the loop remains independent of the CLI and can be reused by the
-subagent. The loop appends assistant and tool-result messages to the supplied
-list; callers own the history and should not silently replace it.
+`MainAgent.run(MainTurn)` and `Subagent.run(SubagentTask)` are the application
+boundaries. `sanchex.agents.main.loop` and
+`sanchex.agents.subagent.loop` each own a complete model/tool state machine,
+run state, deadline checks, and hook order. Neither loop imports or calls the
+other, and neither uses a mode flag or shared base class. The legacy
+`agent.agent_loop(...)` and `subagent.execute_subagent_task(...)` functions
+remain compatibility adapters.
+
+Both loops append assistant and tool-result messages to their supplied mutable
+history; callers own that history and should not silently replace it. The
+subagent normally creates a one-task history and isolated context internally,
+while the main agent receives the CLI's caller-owned conversation history.
 
 Each model response is processed synchronously in this order: identify and
 deduplicate the tool block, canonicalize and validate its JSON object input,
@@ -54,13 +60,13 @@ visible when a context is supplied. `max_iterations` counts
 model requests and is validated before setup; exhaustion appends a user text
 `loop_limit` event rather than fabricating a tool result.
 
-`deadline` is an optional finite monotonic timestamp. When present, the loop
+`deadline` is an optional finite monotonic timestamp. When present, each loop
 checks it before and after request-view construction, after each synchronous
 model call, and around tool/hook execution. An already-running synchronous call
-is not killed; when it returns late, `AgentRunState` records `timeout` and late
-assistant text cannot become a successful leaf result. When a late response
-contains real tool IDs, each ID still receives a timeout or `batch_aborted`
-result before the terminal timeout event is appended.
+is not killed; when it returns late, that loop's own run state records
+`timeout`, and late assistant text cannot become a successful result. When a
+late response contains real tool IDs, each ID still receives a timeout or
+`batch_aborted` result before the terminal timeout event is appended.
 
 When a final response is forced by a `Stop` hook, the hook's returned text is
 appended as a user message and the loop continues. A new hook or handler must
@@ -72,14 +78,14 @@ retention priority, tool-pair atomicity, summary injection, and session storage.
 
 ## Tool Extension Contract
 
-Adding a tool requires two synchronized edits in `tools.py`:
-
-- an Anthropic input schema in `TOOLS`, including the exact public tool name and
-  required fields; and
-- a callable with the same name in `TOOL_HANDLERS`.
+Add a main tool as one `ToolDefinition` in
+`sanchex.tools.main_registry`. A definition owns the exact public name,
+Anthropic input schema, description, and handler. `build_main_registry`
+produces aligned `TOOLS` and `TOOL_HANDLERS`; never maintain an unrelated schema
+list and handler map by hand.
 
 Dynamic MCP tools are the deliberate exception to editing those module-level
-registries. `main.py` passes built-ins into `MCPRuntime.load` and receives
+registries. `sanchex.app` passes built-ins into `MCPRuntime.load` and receives
 deep-copied, aligned schemas/handlers for that main-agent run. Never mutate the
 built-in registries or derive a restricted subagent registry from the merged
 MCP snapshot.
@@ -89,12 +95,9 @@ text consumed as `tool_result.content`. An unknown name produces a structured
 `tool_result` with `code="unknown_tool"` and the stable message `Tool is not
 registered`; do not rely on an exception for normal schema mistakes.
 
-Use the existing delayed import in `tools.run_subagent` when a tool needs the
-subagent adapter. Importing `subagent` while `tools.py` is still building its
-registries recreates the circular dependency that this boundary avoids.
-
 The restricted adapter constructs aligned registries from an explicit
-allowlist (the exact pattern is in `subagent.py`):
+catalog in `sanchex.tools.subagent_registry`; it does not import or filter the
+main registry:
 
 ```python
 schemas, handlers = build_subagent_registries(
@@ -110,6 +113,105 @@ session provenance from a process-local `ContextVar`, not from model input.
 Restricted subagents exclude both memory tools and enter an isolated memory
 runtime scope. See [Structured Memory](./structured-memory.md) for the complete
 event, review, and retrieval contract.
+
+## Scenario: Canonical Package And Independent Agent Loops
+
+### 1. Scope / Trigger
+
+Use this contract when moving runtime code, adding an agent capability, changing
+a tool registry, or altering either model/tool loop. It prevents compatibility
+aliases, agent lifecycle policy, and tool availability from becoming coupled
+again.
+
+### 2. Signatures
+
+```python
+MainAgent(tools=schemas, handlers=handlers).run(MainTurn(messages=history))
+Subagent().run(SubagentTask(task=task, kind=kind, allowed_tools=allowed))
+
+build_main_registry(handlers, skill_list_max_limit=30) -> (schemas, handlers)
+build_subagent_registries(allowed_tools) -> (schemas, handlers)
+```
+
+Legacy imports remain module-identity aliases, for example:
+
+```python
+import agent
+import sanchex.agents.main.loop
+assert agent is sanchex.agents.main.loop
+```
+
+### 3. Contracts
+
+- Canonical implementation modules live under `sanchex/`. Root modules contain
+  only script forwarding or `sys.modules` identity aliases; they never hold a
+  second copy of mutable globals.
+- `python main.py` and `python -m sanchex` call the same
+  `sanchex.app.run_cli` composition root.
+- Main and subagent loop modules each own their run state, execution state,
+  deadline checks, hook order, and model/tool control flow. Neither imports,
+  calls, subclasses, or aliases the other loop.
+- Comparable tool-result JSON, retry, batch-abort, deadline, loop-limit, and
+  Stop-hook message behavior is enforced by common contract tests, not shared
+  lifecycle code.
+- Each `ToolDefinition` pairs one schema with one callable. The main builder
+  lists all built-ins; the subagent builder lists only its own explicit safe
+  catalog and never imports or filters `main_registry`.
+- Restricted subagents expose exactly `read_file`, `glob`, and `load_skill`.
+  Trusted programmatic policy may add only `bash`; memory, MCP, mutation, todo,
+  and recursive delegation remain unavailable.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required behavior |
+| --- | --- |
+| Duplicate or empty `ToolDefinition.name` | `build_registry` raises `ValueError` before publication. |
+| Main schema/handler mismatch | Main builder construction fails; never publish a partial registry. |
+| String/non-collection subagent allowlist | Raise `ValueError`; build no leaf registry. |
+| Unknown or forbidden subagent tool | Raise `ValueError` naming only bounded tool names; run no leaf model call. |
+| Root and canonical module are different objects | Compatibility test fails; do not work around it with duplicated state synchronization. |
+| Either loop imports the other owner | Static architecture test fails. |
+| Same contract input yields different wire result | Contract test fails; decide explicitly whether behavior should migrate before changing either side. |
+
+### 5. Good / Base / Bad Cases
+
+- Good: a new main-only tool is added as one definition, appears in aligned
+  main snapshots, and remains absent from both leaf registries.
+- Base: old `import tools` and new `import sanchex.tools.registry` return the
+  same module object and observe the same patched `WORKDIR` and registries.
+- Bad: a generic loop with `is_subagent` branches, a shared loop base class with
+  lifecycle overrides, filtering MCP-merged main tools for leaves, or a root
+  compatibility file that uses `from ... import *` and duplicates globals.
+
+### 6. Tests Required
+
+- `tests/test_package_structure.py`: every legacy/canonical module pair has
+  object identity, both entry points share the app, public types belong to
+  capability modules, and the leaf registry does not reference main registry.
+- `tests/test_agent_interfaces.py`: one-turn/one-task facades and static loop
+  import independence.
+- `tests/test_agent_contracts.py`: run the same failed batch, deadline,
+  iteration-limit, and Stop-hook cases through both loops and assert codes,
+  causal IDs, model-call counts, run state, and message shape.
+- `tests/test_tools.py` and `tests/test_subagent_context.py`: schema/handler
+  identity, explicit allowlists, memory isolation, and no recursive delegation.
+
+### 7. Wrong vs Correct
+
+Wrong: reuse one control flow and derive leaf availability from the main set.
+
+```python
+agent_loop(messages, is_subagent=True)
+leaf_tools = [tool for tool in main_tools if tool["name"] in allowed]
+```
+
+Correct: use independent entry points and independently declared registries.
+
+```python
+main = MainAgent(tools=main_tools, handlers=main_handlers)
+leaf = Subagent()
+result = leaf.run(SubagentTask(task=task, allowed_tools=allowed))
+```
 
 ## Hook Lifecycle And Order
 
@@ -141,7 +243,7 @@ pages the full metadata index, while `load_skill(name, offset=0)` loads one
 bounded body chunk on demand. Unknown names return bounded actionable
 `Error: ...` text rather than raising or injecting the full catalog.
 
-`config.py` loads `.env` at import time, sets `WORKDIR` to `Path.cwd()`, resolves
+`sanchex.config` loads `.env` at import time, sets `WORKDIR` to `Path.cwd()`, resolves
 `SANCHEX_HOME` on demand, creates the Anthropic client, and requires `MODEL_ID`.
 An empty `SANCHEX_HOME` means `<WORKDIR>/.sanchex`; a relative value is anchored
 to `WORKDIR`. These import-time side effects are current behavior: tests and
@@ -224,7 +326,7 @@ def load_skill(name: str, offset: int = 0) -> str: ...
   `Error: MCP ...` strings.
 - `close()` is idempotent: reject new calls, cancel pending bridge futures,
   request bounded connection cleanup on the owner loop, then stop/join the
-  daemon thread. `main.py` protects it with `finally`, including when memory or
+  daemon thread. `sanchex.app` protects it with `finally`, including when memory or
   session persistence raises.
 - Skill roots are `<WORKDIR>/skills`, `<WORKDIR>/.agents/skills`, then
   `SANCHEX_SKILL_DIRS` split by `os.pathsep`, resolved and de-duplicated in that
@@ -300,7 +402,8 @@ runtime = MCPRuntime.load(
     config_path=config.mcp_config_path(),
 )
 try:
-    agent_loop(history, tools=runtime.tools, handlers=runtime.handlers)
+    agent = MainAgent(tools=runtime.tools, handlers=runtime.handlers)
+    agent.run(MainTurn(messages=history))
 finally:
     runtime.close()
 ```
@@ -407,25 +510,26 @@ def run_subagent_task(task: str, *, context=None) -> str: ...
 
 ### 7. Wrong vs Correct
 
-Wrong: invoke unrestricted handlers or recursively expose the tool.
+Wrong: invoke the main loop with unrestricted handlers or recursively expose
+the delegation tool.
 
 ```python
-agent_loop(messages, tools=TOOLS, handlers=TOOL_HANDLERS)
+main_agent.run(MainTurn(messages=messages))
 ```
 
-Correct: validate policy first, then build aligned leaf registries and reuse the
-shared loop with caller-owned terminal state.
+Correct: validate policy, build the explicit leaf registry, then call the
+independent subagent interface and its own terminal state.
 
 ```python
 tools, handlers = build_subagent_registries(policy.allowed_tools)
-state = AgentRunState()
-agent_loop(
-    messages,
-    tools=tools,
-    handlers=handlers,
+assert {tool["name"] for tool in tools} == set(handlers)
+leaf = Subagent()
+result = leaf.run(SubagentTask(
+    task=task,
+    kind=kind,
+    allowed_tools=policy.allowed_tools,
     deadline=deadline,
-    run_state=state,
-)
+))
 ```
 
 ## Global State And Concurrency

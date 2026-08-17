@@ -19,19 +19,22 @@ Run it from the repository root with the root available on `PYTHONPATH`.
 
 ## Required Runtime Contracts
 
-- Keep `agent.agent_loop` dependency-injected: tool schemas and handlers are
-  arguments, not hidden imports or terminal concerns.
-- Add or rename a tool in both `tools.TOOLS` and `tools.TOOL_HANDLERS`; review
-  the exact name and required schema fields together.
+- Keep both agent loops dependency-injected: tool schemas and handlers are
+  arguments, not terminal concerns. Main and subagent loops must not import,
+  call, inherit from, or reuse one another's loop or run state.
+- Add or rename a main tool as one `ToolDefinition` in
+  `sanchex.tools.main_registry`; the builder must produce aligned `TOOLS` and
+  `TOOL_HANDLERS` from that single registration unit.
 - Keep dynamic MCP tools out of both module-level built-in registries. Assert
   that `MCPRuntime.tools`/`handlers` are aligned copied main-agent snapshots and
   that restricted/trusted subagent registries contain no `mcp__*` or
   `list_skills` entries.
 - Preserve hook order and the first non-`None` blocking result in
   `hooks.trigger_hooks`.
-- Keep `subagent.SUBAGENT_TOOLS` and `SUBAGENT_HANDLERS` aligned and exactly
-  limited to `read_file`, `glob`, and `load_skill`. A trusted registry may add
-  only `bash`; every leaf registry must exclude write/edit/todo/subagent.
+- Keep `sanchex.tools.subagent_registry` independent from `main_registry` and
+  exactly limited to `read_file`, `glob`, and `load_skill`. A trusted registry
+  may add only `bash`; every leaf registry must exclude write/edit/todo,
+  memory, MCP, and recursive subagent tools.
 - Treat `config.SYSTEM`, `skills.SKILL_REGISTRY`, `hooks.HOOKS`,
   `hooks._SETUP_COMPLETE`, and `state.CURRENT_TODOS` as shared mutable state,
   not local fixtures or thread-safe stores.
@@ -59,9 +62,10 @@ def tearDown(self):
     skills.SKILL_REGISTRY.clear()
 ```
 
-The existing tests cover skills, the ReAct loop, context budgeting, session
-storage, bounded tool outputs, and CLI session helpers. Changes in `hooks.py` or
-`subagent.py`, and new behavior in any covered module, should still add focused
+The existing tests cover skills, both ReAct loops, context budgeting, session
+storage, bounded tool outputs, and CLI session helpers. Changes in
+`sanchex.hooks` or `sanchex.agents.subagent`, and new behavior in any covered
+module, should still add focused
 `unittest` cases rather than relying only on adjacent integration tests.
 
 ## Review-Sensitive Limitations
@@ -76,7 +80,7 @@ before extending it:
   project-defined response types;
 - shell and path safety is primarily enforced by `PreToolUse`, not by every
   handler;
-- the agent/tool boundary is synchronous; only `mcp_runtime.py` owns a private
+- the agent/tool boundary is synchronous; only `sanchex.mcp.runtime` owns a private
   asyncio loop thread and its lifecycle must remain fully hidden and bounded.
 
 Do not hide these limitations with a broad refactor during an unrelated task.
@@ -105,7 +109,7 @@ the affected global state or hook path explicitly.
 ## Review Checklist
 
 - Is the new behavior in the module that owns the corresponding boundary?
-- Are imports still acyclic, including the delayed `subagent` import?
+- Are imports still acyclic, with no main/subagent loop cross-import?
 - Are schemas, handlers, hook registration, and return shapes synchronized?
 - Are permission and logging effects ordered and bounded?
 - Are global state and import-time environment effects isolated in tests?
@@ -121,8 +125,8 @@ the affected global state or hook path explicitly.
 
 ## ReAct Regression Checklist
 
-When changing `agent_loop`, add fake-client `unittest` coverage for the full
-stage order and these invariants:
+When changing either loop, add fake-client `unittest` coverage for that loop's
+full stage order and these invariants:
 
 - validate `max_iterations` (including `bool`) before setup/model calls;
 - return parseable `is_error=True` JSON for every tool failure; when context is
@@ -133,8 +137,10 @@ stage order and these invariants:
 - reject repeated IDs and permit at most one retry for an explicitly retryable
   semantic fingerprint;
 - keep audit entries metadata-only and restore every modified module global;
-- verify both SDK attribute blocks and request dictionary blocks, plus main and
-  restricted-subagent terminal text adapters.
+- verify both SDK attribute blocks and request dictionary blocks, plus the
+  changed loop's terminal text adapter;
+- keep contract cases comparable across both loops without sharing their
+  lifecycle implementation.
 - when adding a deadline, patch `time.monotonic` and assert expiry before the
   first request, after `context.build_request`, after a model response, and
   after tool work; never use a real 120-second wait.

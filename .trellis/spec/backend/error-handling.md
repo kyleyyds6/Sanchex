@@ -9,15 +9,15 @@ an established handler.
 
 | Boundary | Current behavior | Source |
 | --- | --- | --- |
-| `run_read`, `run_write`, `run_edit`, `run_glob` | Catch `Exception` and return `Error: <message>`. | `tools.py`, `run_read` through `run_glob` |
-| `run_bash` timeout | Catch `subprocess.TimeoutExpired` and return `Error: Timeout (120s)`. | `tools.py`, `run_bash` |
-| MCP call timeout | Return `Error: Timeout (<configured-seconds>s)` without raw SDK details; the ReAct loop recognizes any positive finite numeric seconds. | `mcp_runtime.py`, MCP handler; `agent.py`, `_is_timeout_error` |
-| MCP SDK/error result | Return a bounded redacted `Error: MCP ...` string; never expose transport exceptions, headers, env, arguments, or binary bodies. | `mcp_runtime.py`, result normalization/invocation |
-| Shell nonzero exit | Merge stdout and stderr and return the text; there is no separate exit-code error. | `tools.py`, `run_bash` |
-| Unknown model-selected tool | Return structured `is_error=True` JSON with `code="unknown_tool"` and message `Tool is not registered`. | `agent.py`, `_agent_loop` |
-| Permission denial | Return `Permission denied by deny list` or `Permission denied by user` as a blocked tool result. | `hooks.py`, `permission_hook` |
-| Empty subagent task | Return `Error: task must be a non-empty string`. | `subagent.py`, `run_subagent_task` |
-| Hook or handler exception | No shared catch boundary; the exception can stop the loop. | `agent.py`, `_agent_loop`; `hooks.py`, `trigger_hooks` |
+| `run_read`, `run_write`, `run_edit`, `run_glob` | Catch `Exception` and return `Error: <message>`. | `sanchex.tools.filesystem` |
+| `run_bash` timeout | Catch `subprocess.TimeoutExpired` and return `Error: Timeout (120s)`. | `sanchex.tools.shell` |
+| MCP call timeout | Return `Error: Timeout (<configured-seconds>s)` without raw SDK details; both ReAct loops recognize any positive finite numeric seconds. | `sanchex.mcp.runtime`; both loop modules |
+| MCP SDK/error result | Return a bounded redacted `Error: MCP ...` string; never expose transport exceptions, headers, env, arguments, or binary bodies. | `sanchex.mcp.result` and `sanchex.mcp.runtime` |
+| Shell nonzero exit | Merge stdout and stderr and return the text; there is no separate exit-code error. | `sanchex.tools.shell` |
+| Unknown model-selected tool | Return structured `is_error=True` JSON with `code="unknown_tool"` and message `Tool is not registered`. | Both independent loop modules |
+| Permission denial | Return `Permission denied by deny list` or `Permission denied by user` as a blocked tool result. | `sanchex.hooks.runtime` |
+| Empty subagent task | Return `Error [invalid_request]: task must be a non-empty string` from the legacy text adapter. | `sanchex.agents.subagent.runtime` |
+| Hook or handler exception | Convert it to the corresponding structured failure and abort later blocks in that response. | Both independent loop modules |
 
 ## Handler Rules
 
@@ -44,7 +44,7 @@ an established handler.
 ## Hook Blocking And Propagation
 
 `hooks.trigger_hooks` runs callbacks in registration order and treats the first
-non-`None` result as a blocker. `agent._agent_loop` converts that value into a
+non-`None` result as a blocker. Each agent loop converts that value into a
 `tool_result` and skips the handler. A permission callback should therefore
 return a concise user/model-facing reason, not raise for an ordinary denial.
 
@@ -88,15 +88,15 @@ tests rather than merely rewording this document.
 
 ### 1. Scope / Trigger
 
-This contract applies whenever `agent.agent_loop` dispatches model-selected
-tool blocks. It records the structured failure and audit behavior introduced by
-the synchronous ReAct loop so future tools do not fall back to uncaught
-exceptions or ambiguous plain text.
+This contract applies whenever either independent agent loop dispatches
+model-selected tool blocks. It records their shared wire-level failure and
+audit behavior so future tools do not fall back to uncaught exceptions or
+ambiguous plain text. The contract is shared; lifecycle implementation is not.
 
 ### 2. Signatures
 
 ```python
-def agent_loop(
+def agent_loop(  # main compatibility entry
     messages: list[dict],
     *,
     tools: list[dict],
@@ -109,6 +109,8 @@ def agent_loop(
     audit_log: list[dict] | None = None,
     context: ConversationContext | None = None,
 ) -> list[dict]: ...
+
+def subagent_loop(..., run_state: SubagentRunState | None = None) -> list[dict]: ...
 ```
 
 `hooks.HookBlock(code, message, retryable=False)` is the structured Pre-hook
@@ -213,9 +215,10 @@ model-selected ID.
 
 ## Subtask And Deadline Errors
 
-`AgentRunState` is caller-owned terminal metadata with `terminal_code`, bounded
-`message`, `iteration`, and `timed_out`. It does not replace `agent_loop`'s
-message-list return. A finite monotonic `deadline` is checked before and after
+`AgentRunState` and `SubagentRunState` are separate caller-owned terminal
+metadata with `terminal_code`, bounded `message`, `iteration`, and `timed_out`.
+Neither replaces its loop's message-list return. A finite monotonic `deadline`
+is checked before and after
 request construction, model calls, and handler/hook boundaries. Timeout wins
 over any assistant text returned after the deadline.
 

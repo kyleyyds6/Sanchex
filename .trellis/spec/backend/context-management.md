@@ -29,12 +29,12 @@ ConversationContext(
 ConversationContext.set_memory_context(text) -> None
 ConversationContext.isolated_memory_context() -> context manager
 
-agent_loop(..., audit_log=None, context: ConversationContext | None = None)
+MainAgent.run(MainTurn(..., context: ConversationContext | None = None))
 
 SessionStore(root).load(session_id) -> tuple[SessionData, str | None]
 SessionStore(root).save(data) -> str | None
 
-run_subagent_task(task, *, context: ConversationContext | None = None) -> str
+Subagent.run(SubagentTask(..., context: ConversationContext | None = None))
 
 config.resolve_sanchex_home(value, workdir) -> Path
 config.sanchex_home() -> Path
@@ -55,7 +55,7 @@ SANCHEX_HOME=custom -> <cwd>/<custom>/runtime/sessions   # relative value
 The CLI keeps a read-only compatibility path for old archives, but never writes
 new Sanchex state back into `.trellis`.
 
-`main._open_session()` stores runtime state under
+`sanchex.cli.sessions.open_session()` stores runtime state under
 `<SANCHEX_HOME>/runtime/sessions/`. When `SANCHEX_HOME` is unset or empty, its
 default is `<cwd>/.sanchex`; relative values are resolved from `config.WORKDIR`
 and absolute values are used directly. `SANCHEX_SESSION_ID` selects a
@@ -92,7 +92,7 @@ one-shot ID. A `.env` entry uses the root-directory form
   omitted-character marker. Existing `Error:` strings and structured failure
   envelopes are not passed through the success truncator.
 - MCP text/structured/multimodal results are already normalized and bounded
-  inside `mcp_runtime.py` before its synchronous handler returns. Never collect
+  inside `sanchex.mcp.result` before its synchronous handler returns. Never collect
   an unbounded external result and rely only on the later context truncator.
 - Session JSON is versioned, written through a same-directory temporary file,
   flushed, and atomically replaced. Session paths remain inside the store root.
@@ -206,8 +206,8 @@ inside the CLI migration boundary.
 
 ```python
 store = SessionStore(config.sanchex_home() / "runtime" / "sessions")
-data, diagnostic = _load_session(store, session_id)
-# _save_session(store, ...) always writes the configured store.
+data, diagnostic = load_session(store, session_id)
+# save_session(store, ...) always writes the configured store.
 ```
 
 ## Subtask Context And Output Boundaries

@@ -4,7 +4,7 @@
 
 ### 1. Scope / Trigger
 
-Use this contract whenever code changes `memory_store.py`, either memory tool,
+Use this contract whenever code changes `sanchex.memory`, either memory tool,
 an exact `/memory` command, the `<SANCHEX_HOME>/runtime/memory` layout, or the
 `[memory-context]` request block. The feature persists concise durable knowledge
 across CLI sessions without treating chat history, raw tool output, or model
@@ -50,6 +50,10 @@ Direct CLI commands:
 - `events.jsonl` is authoritative. `memory.md` is a deterministic generated
   projection and is repaired from JSONL at startup; it is never parsed into
   runtime state.
+- `models.py`, `runtime.py`, `codec.py`, and `projection.py` own stable pure
+  concerns. `MemoryStore` remains the deep facade for JSONL replay and atomic
+  lifecycle mutations; do not expose a half-replayed or half-committed state
+  merely to split the file further.
 - Both files live under `<SANCHEX_HOME>/runtime/memory/`. Memory is shared by
   CLI sessions using the same Sanchex home and is not stored in session JSON.
 - Memory types are exactly `user_preference`, `project_fact`,

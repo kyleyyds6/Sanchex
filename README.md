@@ -8,7 +8,39 @@ Install dependencies and start the CLI from the project directory:
 ```powershell
 python -m pip install -r requirements.txt
 python main.py
+# Equivalent package entry point:
+python -m sanchex
 ```
+
+## Architecture
+
+The canonical implementation lives in the `sanchex/` package. Root modules
+such as `agent.py`, `tools.py`, and `memory_store.py` are compatibility aliases
+for existing imports; new code should import from the capability packages.
+
+Main-agent and subagent execution are deliberately independent. Each owns its
+own loop, run state, lifecycle ordering, and tool execution state. They share
+only stable mechanics such as context bounds and tool definitions, so a
+subagent can evolve without adding mode flags or branches to the main loop.
+
+```text
+sanchex/
+  app.py                    CLI composition root
+  agents/main/              MainAgent and main loop
+  agents/subagent/          Subagent and independent leaf loop
+  cli/                      Memory commands and session migration helpers
+  context/                  Conversation facade, budgets, and safety bounds
+  memory/                   Models, runtime scope, projection, and event store
+  mcp/                      Config/result adapters and connection runtime
+  orchestration/            Models, policy, model adapter, and scheduler
+  tools/                    Tool definitions and explicit main/subagent registries
+  hooks/  sessions/  skills/
+```
+
+The main registry contains all built-ins and may receive MCP tools at startup.
+The subagent registry is a separate explicit catalog: restricted leaves get
+`read_file`, `glob`, and `load_skill`; trusted programmatic policy may also add
+`bash`. It is never derived by filtering the main registry.
 
 ## MCP tools
 

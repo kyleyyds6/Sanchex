@@ -1,0 +1,8 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/backend/index.md", "reason": "backend guidance index and quality gate"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "canonical package ownership and import direction"}
+{"file": ".trellis/spec/backend/runtime-architecture.md", "reason": "independent loops registries and runtime lifecycle"}
+{"file": ".trellis/spec/backend/context-management.md", "reason": "context session and memory isolation contracts"}
+{"file": ".trellis/spec/backend/structured-memory.md", "reason": "memory persistence and projection compatibility"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "wire-level tool failure compatibility"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "test and global-state verification rules"}

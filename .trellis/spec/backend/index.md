@@ -12,6 +12,7 @@ they are not a proposal for a different package or web-service architecture.
 | [Directory Structure](./directory-structure.md) | Root modules, test placement, ownership, imports, and naming. |
 | [Runtime Architecture](./runtime-architecture.md) | Model/tool flow, lifecycle hooks, setup, skills, and subagents. |
 | [Context Management](./context-management.md) | Request budgets, summaries, tool output limits, file events, and session recovery. |
+| [Structured Memory](./structured-memory.md) | Cross-session memory events, review lifecycle, retrieval, provenance, and prompt injection. |
 | [Error Handling](./error-handling.md) | Tool results, hook blockers, shell/file safety, and exception boundaries. |
 | [Logging Guidelines](./logging-guidelines.md) | Console hook output, agent attribution, previews, and sensitive data. |
 | [Quality Guidelines](./quality-guidelines.md) | Types, global-state isolation, tests, validation, and review gates. |
@@ -27,6 +28,8 @@ guidance is intentionally not included.
   touches `agent_loop`, a tool, a hook, skill discovery, setup, or a subagent.
 - Read [Context Management](./context-management.md) before changing request
   assembly, tool output limits, summaries, file events, or CLI session state.
+- Read [Structured Memory](./structured-memory.md) before changing memory
+  schemas, lifecycle transitions, `/memory` commands, retrieval, or injection.
 - Read [Error Handling](./error-handling.md) before changing file/shell tools,
   permission checks, or the string returned to the model after a failure.
 - Read [Logging Guidelines](./logging-guidelines.md) before adding console
@@ -40,7 +43,8 @@ guidance is intentionally not included.
 ## Quality Check
 
 - `tools.TOOLS` and `tools.TOOL_HANDLERS` contain matching names for every new
-  tool, and the restricted subagent set still excludes `subagent`.
+  tool, and the restricted subagent set still excludes `subagent` and both
+  memory tools.
 - Hook registration order remains intentional: permission checks run before
   logging, and a non-`None` hook result still blocks the operation.
 - New tests restore `skills.SKILL_REGISTRY`, `config.SYSTEM`, and any other

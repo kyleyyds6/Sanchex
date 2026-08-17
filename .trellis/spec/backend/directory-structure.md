@@ -14,6 +14,7 @@ package migration.
 ├── context.py
 ├── hooks.py
 ├── main.py
+├── memory_store.py
 ├── orchestration.py
 ├── session_store.py
 ├── skills.py
@@ -25,7 +26,9 @@ package migration.
 ├── tests/
 │   └── test_<area>.py
 ├── .sanchex/
-│   └── runtime/             # local, gitignored Sanchex session state
+│   └── runtime/             # local, gitignored Sanchex runtime state
+│       ├── sessions/        # per-session summary and file metadata
+│       └── memory/          # shared events.jsonl plus generated memory.md
 └── .trellis/
     ├── spec/
     ├── tasks/
@@ -46,6 +49,7 @@ module layout.
 | `orchestration.py` | Bounded subtask request validation, `single`/`parallel`/`chain` scheduling, recursion state, aggregation, and model-facing JSON serialization. It does not own a model loop or persistence. |
 | `context.py` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events. It does not own the loop or CLI. |
 | `session_store.py` | Versioned, bounded, atomic JSON persistence for session summary and file-event state. |
+| `memory_store.py` | Structured cross-session memory events, reducer, review transitions, deterministic retrieval, Markdown projection, and process-local runtime scope. |
 | `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
 | `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
 | `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
@@ -63,6 +67,10 @@ module layout.
 - `context.py` and `session_store.py` are lower-level helpers. The CLI assembles
   them; neither module imports `main.py`, and `context.py` does not import
   `agent.py` or `tools.py`.
+- `memory_store.py` may reuse `context.redact_sensitive_text`, but it imports
+  neither the CLI, model loop, tools, nor subagent modules. `main.py` assembles
+  it, `tools.py` uses only its runtime accessor, and `context.py` never parses
+  memory events.
 - The subtask path is `tools.run_subagent` (lazy import) -> `orchestration` ->
   `subagent` -> `agent`. `subagent.py` imports the completed registries from
   `tools.py`, so `tools.py` must not import either orchestration module at
@@ -89,6 +97,8 @@ module layout.
 Good local boundaries are `agent.agent_loop` (injected dependencies),
 `orchestration.orchestrate_subtasks` (policy and scheduling),
 `subagent.execute_subagent_task` (one leaf over the shared loop), and
-`skills.setup_skills` (one setup operation for skill discovery). Avoid putting
-terminal prompts in `agent.py`, importing `main.py` from a reusable module, or
-adding an entry to only one of the two tool registries.
+`skills.setup_skills` (one setup operation for skill discovery), and
+`memory_store.MemoryStore` (one event-store owner). Avoid putting terminal
+prompts in `agent.py`, parsing JSONL in `main.py` or `context.py`, importing
+`main.py` from a reusable module, or adding an entry to only one of the two
+tool registries.

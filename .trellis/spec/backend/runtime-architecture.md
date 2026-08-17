@@ -5,21 +5,25 @@
 The runtime is synchronous and uses a mutable message list as the conversation
 context:
 
-1. `main.py` calls `trigger_hooks("Setup")`, opens a one-shot or explicitly
-   named session, reads a non-empty terminal query, calls
-   `trigger_hooks("UserPromptSubmit", query)`, and appends a user message.
-2. `main.py` invokes `agent.agent_loop` with `tools.TOOLS`,
-   `tools.TOOL_HANDLERS`, and the session's `ConversationContext`.
-3. `agent_loop` selects the shared `config.SYSTEM` and `config.MODEL` defaults,
+1. `main.py` calls `trigger_hooks("Setup")`, synchronizes the generated memory
+   Markdown, and opens a one-shot or explicitly named session.
+2. An exact `/memory` command is executed directly by the CLI before hooks,
+   model history, or `agent_loop`. For an ordinary query, `main.py` calls
+   `trigger_hooks("UserPromptSubmit", query)`, replaces the request-scoped
+   relevant-memory block, and appends a user message.
+3. `main.py` invokes `agent.agent_loop` with `tools.TOOLS`,
+   `tools.TOOL_HANDLERS`, and the session's `ConversationContext`; the built-in
+   registries include the two model-visible memory adapters.
+4. `agent_loop` selects the shared `config.SYSTEM` and `config.MODEL` defaults,
    enters `hooks.agent_context`, and delegates to `_agent_loop`.
-4. `_agent_loop` builds a bounded request copy when context management is
+5. `_agent_loop` builds a bounded request copy when context management is
    enabled, then calls `config.client.messages.create`. A non-tool response
    triggers the `Stop` hooks and returns; a tool response is converted into
    tool-result messages in the original history and the model is called again.
-5. For each tool block, `PreToolUse` runs before the handler and `PostToolUse`
+6. For each tool block, `PreToolUse` runs before the handler and `PostToolUse`
    runs after it. A blocker becomes the tool-result content and the handler is
    skipped.
-6. `main.py` prints text blocks from the last assistant message and atomically
+7. `main.py` prints text blocks from the last assistant message and atomically
    saves the bounded summary and file-operation metadata under the configured
    Sanchex runtime directory.
 
@@ -89,6 +93,14 @@ schemas, handlers = build_subagent_registries(
 )
 assert {tool["name"] for tool in schemas} == set(handlers)
 ```
+
+`memory_propose` and `memory_search` are main-agent tools. The model never gets
+`memory_approve`, `memory_reject`, or `memory_archive`; those mutations belong
+to exact `/memory` CLI commands. Their handlers obtain the store and hashed
+session provenance from a process-local `ContextVar`, not from model input.
+Restricted subagents exclude both memory tools and enter an isolated memory
+runtime scope. See [Structured Memory](./structured-memory.md) for the complete
+event, review, and retrieval contract.
 
 ## Hook Lifecycle And Order
 

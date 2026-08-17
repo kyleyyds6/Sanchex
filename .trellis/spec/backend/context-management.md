@@ -16,6 +16,7 @@ ContextBudget(
     max_chars=32_000,
     max_tool_output_chars=12_000,
     max_summary_chars=4_000,
+    max_memory_chars=3_000,
     max_file_events=64,
     max_event_field_chars=256,
     max_summary_item_chars=320,
@@ -24,6 +25,9 @@ ContextBudget(
 ConversationContext(
     *, budget=None, summary="", file_events=None, workdir=None
 ).build_request(system, messages) -> ContextView
+
+ConversationContext.set_memory_context(text) -> None
+ConversationContext.isolated_memory_context() -> context manager
 
 agent_loop(..., audit_log=None, context: ConversationContext | None = None)
 
@@ -77,6 +81,11 @@ one-shot ID. A `.env` entry uses the root-directory form
   never contains full history, prompts, file bodies, edit text, or shell output.
 - Injected state is ordinary user text prefixed by `[session-context]`; it does
   not fabricate assistant messages or tool results.
+- Approved cross-session memory is a separate ordinary user-text block prefixed
+  by `[memory-context]`. `set_memory_context` replaces it for every outer turn,
+  including with an empty value after a zero-match query. It is bounded by
+  `max_memory_chars`, is never summarized, and is never returned by
+  `export_state()` or written to `SessionStore`.
 - Successful `bash`, `read_file`, and `glob` output is bounded at the tool
   boundary. When a `ConversationContext` is supplied, other successful
   handlers are bounded before becoming model-visible and carry a source and
@@ -93,13 +102,14 @@ one-shot ID. A `.env` entry uses the root-directory form
   persisted data is not trusted merely because this process wrote it earlier.
 - Subagents use no main-session context by default. Programmatic callers may
   pass a separate `ConversationContext`; the restricted tool set still excludes
-  recursive `subagent` calls.
+  recursive `subagent` calls. Nested leaf execution temporarily hides and then
+  restores any memory block on an explicitly supplied context.
 
 ### 4. Validation & Error Matrix
 
 | Condition | Required behavior |
 | --- | --- |
-| Any positive budget is zero, negative, boolean, or non-integer | Raise `ValueError`; only summary and event-count limits may be zero. |
+| Any positive budget is zero, negative, boolean, or non-integer | Raise `ValueError`; summary, memory, and event-count limits may be zero. |
 | System plus mandatory messages exceeds `max_chars` | Keep the system and mandatory protocol messages; return `report.over_budget=True`. |
 | Tool IDs are missing or mismatched | Do not classify adjacent messages as one atomic exchange. |
 | Successful tool output exceeds its limit | Preserve head and tail, inject `[truncated source=... omitted=... chars]`, and remain within the limit. |
@@ -112,6 +122,8 @@ one-shot ID. A `.env` entry uses the root-directory form
 | New session file is absent and a legacy file exists | Load the legacy state, then write the next save to the new directory without deleting the old file. |
 | New session file is present but invalid | Return its diagnostic and empty state; do not fall back to the legacy file. |
 | Atomic session save fails | Remove the temporary file when possible and return `Session data could not be saved`. |
+| Relevant memory changes from one user turn to the next | Replace the complete memory block; an empty result must clear the prior block. |
+| Nested subagent receives a context with memory | Hide the block and memory runtime during the leaf call, then restore the caller's block. |
 
 ### 5. Good / Base / Bad Cases
 
@@ -121,7 +133,8 @@ one-shot ID. A `.env` entry uses the root-directory form
 - Base: a short history with no persisted state is passed as an equal deep copy
   with no injected marker and no dropped messages.
 - Bad: deleting old messages in place, retaining a `tool_use` without its
-  matching result, persisting file content, or trusting a path from session JSON.
+  matching result, persisting file content or memory prompt text, reusing a
+  prior turn's memory block, or trusting a path from session JSON.
 - Good directory case: a valid legacy archive is read only when the configured
   archive is absent; the next save creates the configured archive and leaves
   the legacy file untouched.
@@ -134,8 +147,9 @@ one-shot ID. A `.env` entry uses the root-directory form
 ### 6. Tests Required
 
 - `tests/test_context.py`: equal-copy behavior, budget pressure, exact tool-ID
-  pairing, deterministic/redacted summaries, marker retention, event metadata,
-  and explicit over-budget reporting.
+  pairing, deterministic/redacted summaries, both marker budgets, memory
+  replacement/clearing, non-persistence, event metadata, and explicit
+  over-budget reporting.
 - `tests/test_session_store.py`: save/load, session isolation, bounds, secret
   redaction, path containment, corrupt/unknown archives, disappearing files,
   and absence of leftover `*.tmp` files.
@@ -151,7 +165,8 @@ one-shot ID. A `.env` entry uses the root-directory form
   save on EOF. Assert the exact `store.root`, existence of the new archive,
   survival of the legacy archive, and the unreadable-new diagnostic.
 - `tests/test_subagent_context.py`: default isolation, explicit forwarding, and
-  continued exclusion of recursive delegation.
+  continued exclusion of recursive delegation plus temporary memory-context
+  and memory-runtime isolation/restoration.
 
 Run `python -m unittest discover -s tests -p "test*.py" -v` from the root.
 

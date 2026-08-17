@@ -191,3 +191,26 @@ store = SessionStore(config.sanchex_home() / "runtime" / "sessions")
 data, diagnostic = _load_session(store, session_id)
 # _save_session(store, ...) always writes the configured store.
 ```
+
+## Subtask Context And Output Boundaries
+
+- `orchestrate_subtasks` validates each user task at or below 12,000 characters
+  before leaf execution. A lowered `max_task_chars` policy is enforced both by
+  the orchestrator and the direct leaf adapter.
+- Each orchestrated leaf creates a distinct `ConversationContext` with
+  `ContextBudget.max_tool_output_chars == policy.max_output_chars`. It never
+  inherits the main CLI or a sibling's summary, events, or message list.
+- Chain input contains the current task plus only the prior bounded successful
+  text. Fit prior text into the current task-input budget; never pass raw model
+  messages, audit entries, or tool bodies.
+- Bound every programmatic leaf output first. For model-facing aggregate JSON,
+  reduce output text again until the total is at most 12,000 characters while
+  retaining every task's ID, kind, status, code, retryability, and cause fields.
+- Subtask messages and results are process-local. Do not add them to
+  `ConversationContext.export_state`, file events, or `SessionStore`.
+
+```python
+leaf_context = ConversationContext(
+    budget=ContextBudget(max_tool_output_chars=policy.max_output_chars)
+)
+```

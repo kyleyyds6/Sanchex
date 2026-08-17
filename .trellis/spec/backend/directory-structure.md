@@ -14,6 +14,7 @@ package migration.
 ├── context.py
 ├── hooks.py
 ├── main.py
+├── orchestration.py
 ├── session_store.py
 ├── skills.py
 ├── state.py
@@ -42,12 +43,13 @@ module layout.
 | --- | --- |
 | `main.py` | Terminal setup, input loop, user history, and final text printing. It is the CLI entry point, not a reusable service layer. |
 | `agent.py` | Reusable synchronous Anthropic conversation/tool loop. It receives tool schemas and handlers by injection. |
+| `orchestration.py` | Bounded subtask request validation, `single`/`parallel`/`chain` scheduling, recursion state, aggregation, and model-facing JSON serialization. It does not own a model loop or persistence. |
 | `context.py` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events. It does not own the loop or CLI. |
 | `session_store.py` | Versioned, bounded, atomic JSON persistence for session summary and file-event state. |
 | `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
 | `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
 | `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
-| `subagent.py` | The restricted subagent adapter and extraction of its latest text response. It reuses `agent_loop`; it does not own a second loop. |
+| `subagent.py` | One restricted leaf-agent execution, allowlisted schema/handler construction, structured leaf results, and the legacy text adapter. It reuses `agent_loop`; it does not own a second loop. |
 | `config.py` | Import-time environment loading, working directory, configurable Sanchex home, Anthropic client, model ID, and mutable system prompt. |
 | `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
 | `tests/` | Standard-library `unittest` cases split by runtime area. |
@@ -61,9 +63,10 @@ module layout.
 - `context.py` and `session_store.py` are lower-level helpers. The CLI assembles
   them; neither module imports `main.py`, and `context.py` does not import
   `agent.py` or `tools.py`.
-- `subagent.py` reuses the loop with a filtered tool set. `tools.run_subagent`
-  imports it lazily (`tools.py`, `run_subagent`) to avoid a module cycle; retain
-  that boundary when adding subagent behavior.
+- The subtask path is `tools.run_subagent` (lazy import) -> `orchestration` ->
+  `subagent` -> `agent`. `subagent.py` imports the completed registries from
+  `tools.py`, so `tools.py` must not import either orchestration module at
+  module-load time. `orchestration.py` must not import `main.py`.
 - `skills.py` may update `config.SYSTEM` during setup, but skill discovery does
   not belong in `main.py` or in an individual tool handler.
 - Put a new independent concern in its own root module rather than silently
@@ -84,7 +87,8 @@ module layout.
 ## Examples And Anti-Patterns
 
 Good local boundaries are `agent.agent_loop` (injected dependencies),
-`subagent.run_subagent_task` (adapter over the shared loop), and
+`orchestration.orchestrate_subtasks` (policy and scheduling),
+`subagent.execute_subagent_task` (one leaf over the shared loop), and
 `skills.setup_skills` (one setup operation for skill discovery). Avoid putting
 terminal prompts in `agent.py`, importing `main.py` from a reusable module, or
 adding an entry to only one of the two tool registries.

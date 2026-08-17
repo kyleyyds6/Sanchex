@@ -31,7 +31,7 @@ explicitly changes that runtime contract.
 
 `agent.agent_loop(messages, *, tools, handlers, system=None, model=None,
 max_tokens=8000, agent_name="main", max_iterations=20, audit_log=None,
-context=None)` is the reusable boundary. Pass tool schemas and callables
+context=None, deadline=None, run_state=None)` is the reusable boundary. Pass tool schemas and callables
 explicitly so the loop remains independent of the CLI and can be reused by the
 subagent. The loop appends assistant and tool-result messages to the supplied
 list; callers own the history and should not silently replace it.
@@ -46,6 +46,14 @@ validation, hooks, or a handler. Failure results use JSON `content` plus
 visible when a context is supplied. `max_iterations` counts
 model requests and is validated before setup; exhaustion appends a user text
 `loop_limit` event rather than fabricating a tool result.
+
+`deadline` is an optional finite monotonic timestamp. When present, the loop
+checks it before and after request-view construction, after each synchronous
+model call, and around tool/hook execution. An already-running synchronous call
+is not killed; when it returns late, `AgentRunState` records `timeout` and late
+assistant text cannot become a successful leaf result. When a late response
+contains real tool IDs, each ID still receives a timeout or `batch_aborted`
+result before the terminal timeout event is appended.
 
 When a final response is forced by a `Stop` hook, the hook's returned text is
 appended as a user message and the loop continues. A new hook or handler must
@@ -72,15 +80,14 @@ Use the existing delayed import in `tools.run_subagent` when a tool needs the
 subagent adapter. Importing `subagent` while `tools.py` is still building its
 registries recreates the circular dependency that this boundary avoids.
 
-The restricted adapter keeps the two registries aligned while removing the
-recursive entry (the exact pattern is in `subagent.py`):
+The restricted adapter constructs aligned registries from an explicit
+allowlist (the exact pattern is in `subagent.py`):
 
 ```python
-SUBAGENT_TOOLS = [tool for tool in TOOLS if tool["name"] != "subagent"]
-SUBAGENT_HANDLERS = {
-    name: handler for name, handler in TOOL_HANDLERS.items()
-    if name != "subagent"
-}
+schemas, handlers = build_subagent_registries(
+    {"read_file", "glob", "load_skill"}
+)
+assert {tool["name"] for tool in schemas} == set(handlers)
 ```
 
 ## Hook Lifecycle And Order
@@ -117,16 +124,128 @@ to `WORKDIR`. These import-time side effects are current behavior: tests and
 tools that import runtime modules must provide a valid environment and must
 restore any global prompt or registry they change.
 
-## Restricted Subagents
+## Scenario: Bounded Subtask Orchestration
 
-`subagent.run_subagent_task` trims and validates a non-empty task, starts a
-single user message, reuses `agent_loop` with `SUBAGENT_TOOLS` and
-`SUBAGENT_HANDLERS`, and extracts the latest assistant text. Both restricted
-collections omit `subagent`, so delegation is intentionally non-recursive.
-Its optional `context` argument is forwarded only when a programmatic caller
-explicitly supplies a separate `ConversationContext`; the default does not
-inherit the main CLI session. Do not add the subagent tool back to those
-collections or create a second model loop for a specialized agent.
+### 1. Scope / Trigger
+
+Use this contract whenever code delegates `research`,
+`implementation_analysis`, or `code_review` work through the `subagent` tool
+or the programmatic API. The MVP is synchronous and process-local; `parallel`
+means ordered fan-out/join, not simultaneous execution.
+
+### 2. Signatures
+
+```python
+@dataclass(frozen=True)
+class SubtaskSpec:
+    task_id: str
+    task: str
+    kind: str
+
+@dataclass(frozen=True)
+class OrchestrationPolicy:
+    allowed_tools: frozenset[str] = DEFAULT_ALLOWED_TOOLS
+    max_depth: int = 1
+    max_iterations: int = 20
+    timeout_seconds: int = 120
+    max_tasks: int = 6
+    max_concurrency: int = 1
+    max_task_chars: int = 12_000
+    max_output_chars: int = 12_000
+
+def orchestrate_subtasks(
+    mode: str,
+    tasks: list[SubtaskSpec],
+    *,
+    policy: OrchestrationPolicy | None = None,
+    audit_log: list[dict[str, object]] | None = None,
+) -> OrchestrationResult: ...
+
+def execute_subagent_task(...) -> SubagentExecution: ...
+def run_subagent_task(task: str, *, context=None) -> str: ...
+```
+
+### 3. Contracts
+
+- Modes are `single`, `parallel`, and `chain`; kinds are `research`,
+  `implementation_analysis`, and `code_review`.
+- Default leaf tools are exactly `read_file`, `glob`, and `load_skill`.
+  Trusted Python code may add `bash`; no policy may add `write_file`,
+  `edit_file`, `todo_write`, or `subagent`.
+- The model tool accepts legacy `task`, or `mode` plus `tasks[]` items with
+  exactly `id`, `task`, and `kind`. It exposes no policy or budget fields.
+- Every leaf receives a new in-memory `ConversationContext` unless the legacy
+  Python wrapper is explicitly given one. Task-kind text extends only the leaf
+  system string and never mutates `config.SYSTEM`.
+- A `ContextVar` owns call depth. A call observed at depth 1 returns
+  `recursion_limit` before a second leaf/model request and resets the token in
+  `finally`.
+- `parallel` executes every sibling in input order. `chain` passes only the
+  previous bounded success text; after the first failure, later records are
+  `blocked` with `code="chain_blocked"` and causal task metadata.
+- Results and audit remain in memory. The orchestrator never calls
+  `SessionStore` and never persists task text, messages, or outputs.
+
+### 4. Validation & Error Matrix
+
+| Condition | Status/code | Leaf/model call |
+| --- | --- | --- |
+| Invalid mode, shape, empty task, duplicate/empty ID | `policy_rejected` / `invalid_request` | none |
+| More than policy task count (hard cap 6) | `policy_rejected` / `task_limit` | none |
+| Task over policy input limit (hard cap 12,000) | `policy_rejected` / `task_input_limit` | none |
+| Unsupported kind | `policy_rejected` / `invalid_task_kind` | none |
+| Unknown, mutating, todo, or recursive tool | construction error / `invalid_tool_policy` | none |
+| Numeric policy non-positive or over its hard cap | construction error | none |
+| Nested orchestration | `policy_rejected` / `recursion_limit` | no second-level call |
+| Leaf deadline reached | task `failure` / `timeout`, retryable | no later step |
+| Loop budget reached | task `failure` / `loop_limit` | no later model call |
+| Parallel mix of success/failure | aggregate `partial` / `partial_failure` | all siblings run |
+| Chain first failure | aggregate `failure`; remaining `chain_blocked` | blocked tasks do not run |
+
+### 5. Good / Base / Bad Cases
+
+- Good: a three-task parallel request returns three ordered records even when
+  the middle task fails, and the aggregate status is `partial`.
+- Base: legacy `{"task":"inspect"}` becomes one `research` task in `single`
+  mode and returns compact JSON.
+- Bad: exposing `allowed_tools`, starting a nested model loop, sharing sibling
+  contexts, treating `parallel` as concurrent, or returning late text after a
+  timeout.
+
+### 6. Tests Required
+
+- `tests/test_orchestration.py`: frozen public records, every mode, stable
+  ordering/status, hard caps, recursion with zero second-level calls, trusted
+  bash opt-in, chain causes, audit bounds, and aggregate metadata retention.
+- `tests/test_subagent_context.py`: aligned strict registries, isolated context,
+  task-kind system text, direct input cap, invalid kinds, and timeout precedence.
+- `tests/test_agent.py`: fake-clock checks before model/tool work, after context
+  construction, after late responses, and one result per real tool ID.
+- `tests/test_tools.py`: legacy and structured schema/handler compatibility and
+  absence of model-visible policy escalation fields.
+
+### 7. Wrong vs Correct
+
+Wrong: invoke unrestricted handlers or recursively expose the tool.
+
+```python
+agent_loop(messages, tools=TOOLS, handlers=TOOL_HANDLERS)
+```
+
+Correct: validate policy first, then build aligned leaf registries and reuse the
+shared loop with caller-owned terminal state.
+
+```python
+tools, handlers = build_subagent_registries(policy.allowed_tools)
+state = AgentRunState()
+agent_loop(
+    messages,
+    tools=tools,
+    handlers=handlers,
+    deadline=deadline,
+    run_state=state,
+)
+```
 
 ## Global State And Concurrency
 

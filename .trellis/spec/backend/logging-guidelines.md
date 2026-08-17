@@ -68,3 +68,16 @@ records separate from the existing ANSI hook output so machine-readable
 consumers do not depend on terminal formatting. Each string metadata field is
 capped at 256 characters with a deterministic `...` suffix; this cap does not
 rewrite the tool-use ID in the actual tool result.
+
+## Orchestration Audit Metadata
+
+When `orchestrate_subtasks(..., audit_log=sink)` delegates a leaf, it annotates
+new tool lifecycle entries with bounded `task_id`, `kind`, and `mode`, then
+adds one `subtask_complete` lifecycle record containing only status/code and
+those identifiers. Do not add the task body, system prompt, model messages,
+tool arguments, exception text, or result output.
+
+The sink remains caller-owned memory. It is not sent in a chain input, included
+in model-facing aggregate JSON, printed as hook output, or persisted through
+`SessionStore`. A blocked chain task may be represented by its structured
+result without inventing tool audit events for work that did not run.

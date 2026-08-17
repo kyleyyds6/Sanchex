@@ -25,8 +25,9 @@ Run it from the repository root with the root available on `PYTHONPATH`.
   the exact name and required schema fields together.
 - Preserve hook order and the first non-`None` blocking result in
   `hooks.trigger_hooks`.
-- Keep `subagent.SUBAGENT_TOOLS` and `SUBAGENT_HANDLERS` free of `subagent` so
-  delegated work cannot recursively delegate.
+- Keep `subagent.SUBAGENT_TOOLS` and `SUBAGENT_HANDLERS` aligned and exactly
+  limited to `read_file`, `glob`, and `load_skill`. A trusted registry may add
+  only `bash`; every leaf registry must exclude write/edit/todo/subagent.
 - Treat `config.SYSTEM`, `skills.SKILL_REGISTRY`, `hooks.HOOKS`,
   `hooks._SETUP_COMPLETE`, and `state.CURRENT_TODOS` as shared mutable state,
   not local fixtures or thread-safe stores.
@@ -85,6 +86,10 @@ the affected global state or hook path explicitly.
   modified for later tests.
 - A new callback that returns a truthy value accidentally and blocks a tool.
 - A new subagent path that restores recursive delegation.
+- A model-facing subagent field that raises a budget, enables `bash`, or accepts
+  a caller-supplied recursion depth.
+- A deadline check only at loop entry; request construction or an in-flight
+  synchronous call may cross the deadline before the next boundary.
 - A new validation command or dependency described as project policy when it is
   not present in repository configuration.
 
@@ -98,6 +103,10 @@ the affected global state or hook path explicitly.
 - Are current error strings and synchronous assumptions preserved or explicitly
   migrated?
 - Does the focused test suite pass, and does the final diff stay within scope?
+- Do parallel failures leave later siblings runnable, and do chain failures
+  produce causal `chain_blocked` records without calling their runners?
+- Does aggregate truncation preserve every task's metadata, and are task/audit
+  bodies absent from `SessionStore` and persistent files?
 
 ## ReAct Regression Checklist
 
@@ -115,3 +124,20 @@ stage order and these invariants:
 - keep audit entries metadata-only and restore every modified module global;
 - verify both SDK attribute blocks and request dictionary blocks, plus main and
   restricted-subagent terminal text adapters.
+- when adding a deadline, patch `time.monotonic` and assert expiry before the
+  first request, after `context.build_request`, after a model response, and
+  after tool work; never use a real 120-second wait.
+
+## Subtask Orchestration Regression Checklist
+
+- Test frozen public policy/request/result records and every hard cap, including
+  `max_concurrency=1`; invalid values must produce zero leaf/model calls.
+- Assert `single`, ordered synchronous `parallel`, and fail-stop `chain`
+  behavior independently. A failed parallel sibling must not stop later work.
+- Trigger a nested programmatic orchestration call and assert
+  `recursion_limit`, zero second-level model calls, and `ContextVar` restoration.
+- Test both legacy `{task}` and structured `{mode,tasks}` tool inputs; schema
+  fields and handler keyword arguments must stay synchronized.
+- Save and restore any touched `config.SYSTEM`, `config.client`, skill/hook
+  registry, setup flag, or todo list. Task-kind instructions must not mutate
+  process-wide system text.

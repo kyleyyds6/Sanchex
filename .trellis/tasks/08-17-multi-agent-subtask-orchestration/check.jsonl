@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/runtime-architecture.md","reason":"Review compatibility of agent loop, tool lifecycle, subagent restriction, and synchronous behavior."}
+{"file":".trellis/spec/backend/context-management.md","reason":"Review output bounds, context isolation, redaction, and no new persistence."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Review status/code mappings, timeout, failure propagation, and model-visible envelopes."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Review bounded audit metadata and sensitive-data exclusions."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Review test isolation, registry alignment, and authoritative validation commands."}
+{"file":".trellis/tasks/08-17-multi-agent-subtask-orchestration/research/repository-analysis.md","reason":"Cross-check implementation against repository evidence and known coverage gaps."}

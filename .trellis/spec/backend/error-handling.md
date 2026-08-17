@@ -196,3 +196,23 @@ messages.append({"role": "user", "content": result})
 The execution state validates before hooks, catches each failure into the
 uniform envelope, aborts the rest of the batch, and appends one result per
 model-selected ID.
+
+## Subtask And Deadline Errors
+
+`AgentRunState` is caller-owned terminal metadata with `terminal_code`, bounded
+`message`, `iteration`, and `timed_out`. It does not replace `agent_loop`'s
+message-list return. A finite monotonic `deadline` is checked before and after
+request construction, model calls, and handler/hook boundaries. Timeout wins
+over any assistant text returned after the deadline.
+
+Orchestration rejection uses aggregate `status="policy_rejected"` with stable
+codes such as `invalid_request`, `task_limit`, `task_input_limit`,
+`invalid_task_kind`, `invalid_tool_policy`, and `recursion_limit`. Leaf records
+preserve `timeout`, `loop_limit`, `tool_error`, `command_blocked`, and
+`user_rejected` diagnoses. `chain_blocked` is the only orchestration skip code;
+`batch_aborted` remains reserved for later tool blocks in one model response.
+
+Error messages are at most 1,000 characters. Validation and recursion failures
+must occur before registry/context creation or a model request. Test deadline
+behavior with a fake monotonic clock, including the window after
+`context.build_request`, rather than sleeping.

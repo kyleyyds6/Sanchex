@@ -34,11 +34,39 @@ def _session_id() -> str:
     return configured or f"main-{uuid.uuid4().hex}"
 
 
+def _session_store() -> SessionStore:
+    """构造 Sanchex 当前配置对应的会话存储。"""
+    return SessionStore(config.sanchex_home() / "runtime" / "sessions")
+
+
+def _legacy_session_store() -> SessionStore:
+    """构造迁移期只读的旧 Trellis 会话存储。"""
+    return SessionStore(config.WORKDIR / ".trellis" / ".runtime" / "sessions")
+
+
+def _load_session(
+    store: SessionStore,
+    session_id: str,
+) -> tuple[SessionData, str | None]:
+    """优先读取新目录；仅在新档不存在时兼容读取旧目录。"""
+    data, diagnostic = store.load(session_id)
+    new_path = store.path_for(session_id)
+    if diagnostic or new_path.exists():
+        return data, diagnostic
+
+    legacy_store = _legacy_session_store()
+    if legacy_store.root == store.root:
+        return data, diagnostic
+    if not legacy_store.path_for(session_id).is_file():
+        return data, diagnostic
+    return legacy_store.load(session_id)
+
+
 def _open_session() -> tuple[SessionStore, str, ConversationContext]:
     """加载会话摘要并构造 CLI 使用的上下文对象。"""
     session_id = _session_id()
-    store = SessionStore(config.WORKDIR / ".trellis" / ".runtime" / "sessions")
-    data, diagnostic = store.load(session_id)
+    store = _session_store()
+    data, diagnostic = _load_session(store, session_id)
     if diagnostic:
         print(f"\033[33m[session] {diagnostic}\033[0m")
     print(f"\033[90m[session] {store.session_key(session_id)}\033[0m")

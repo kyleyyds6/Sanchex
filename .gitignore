@@ -36,6 +36,9 @@ pip-wheel-metadata/
 .trellis/.developer
 .trellis/.runtime/
 
+# Sanchex local runtime state
+.sanchex/runtime/
+
 # Logs and temporary files
 *.log
 *.tmp

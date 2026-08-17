@@ -11,6 +11,22 @@ if os.getenv("ANTHROPIC_BASE_URL"):
 
 WORKDIR = Path.cwd()
 SKILLS_DIR = WORKDIR / "skills"
+
+
+def resolve_sanchex_home(value: str | None, workdir: Path) -> Path:
+    """解析 Sanchex 运行目录；未配置时使用当前目录下的 ``.sanchex``。"""
+    configured = value.strip() if isinstance(value, str) else ""
+    candidate = Path(configured).expanduser() if configured else Path(".sanchex")
+    if not candidate.is_absolute():
+        candidate = workdir / candidate
+    return candidate.resolve()
+
+
+def sanchex_home() -> Path:
+    """读取当前进程的 Sanchex 运行目录配置。"""
+    return resolve_sanchex_home(os.getenv("SANCHEX_HOME"), WORKDIR)
+
+
 client = Anthropic(base_url=os.getenv("ANTHROPIC_BASE_URL"))
 MODEL = os.environ["MODEL_ID"]
 

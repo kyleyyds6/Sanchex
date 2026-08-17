@@ -3,8 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-import config
-import hooks
+from sanchex import config
 from sanchex.agents.main.runtime import MainAgent, MainTurn
 from sanchex.agents.subagent.loop import SubagentRunState, subagent_loop
 from sanchex.agents.subagent.runtime import (
@@ -12,6 +11,7 @@ from sanchex.agents.subagent.runtime import (
     SubagentExecution,
     SubagentTask,
 )
+from sanchex.hooks import runtime as hooks
 
 
 def tool_block(tool_id, name, inputs):

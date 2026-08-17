@@ -3,14 +3,16 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from context import (
-    MEMORY_CONTEXT_MARKER,
-    SESSION_CONTEXT_MARKER,
+from sanchex.context import (
     ContextBudget,
     ConversationContext,
-    _group_messages,
     bound_tool_output,
     redact_sensitive_text,
+)
+from sanchex.context.conversation import (
+    MEMORY_CONTEXT_MARKER,
+    SESSION_CONTEXT_MARKER,
+    _group_messages,
 )
 
 

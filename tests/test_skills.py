@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import config
-import skills
+from sanchex import config
+from sanchex.skills import catalog as skills
 
 
 class SkillDiscoveryTests(unittest.TestCase):

@@ -3,7 +3,7 @@ import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 
-import hooks
+from sanchex.hooks import runtime as hooks
 
 
 class HookLoggingTests(unittest.TestCase):

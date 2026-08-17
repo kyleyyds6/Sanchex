@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import mcp_runtime
+from sanchex.mcp import runtime as mcp_runtime
 
 
 BASE_TOOLS = [{

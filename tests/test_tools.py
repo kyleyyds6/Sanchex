@@ -5,10 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import orchestration
-import tools
-from context import DEFAULT_TOOL_OUTPUT_CHARS
-from memory_store import MemoryStore, memory_runtime
+from sanchex.context.budget import DEFAULT_TOOL_OUTPUT_CHARS
+from sanchex.memory import MemoryStore, memory_runtime
+from sanchex.orchestration import runtime as orchestration
+from sanchex.tools import registry as tools
 
 
 class ToolOutputBudgetTests(unittest.TestCase):

@@ -5,12 +5,13 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import agent
-import config
-import hooks
-import main
-import subagent
-from context import SESSION_CONTEXT_MARKER, ContextBudget, ConversationContext
+from sanchex import app as main
+from sanchex import config
+from sanchex.agents.main import loop as agent
+from sanchex.agents.subagent import runtime as subagent
+from sanchex.context import ContextBudget, ConversationContext
+from sanchex.context.conversation import SESSION_CONTEXT_MARKER
+from sanchex.hooks import runtime as hooks
 
 
 def tool_block(tool_id, name, inputs):

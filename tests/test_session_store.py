@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from session_store import SESSION_VERSION, SessionData, SessionStore
+from sanchex.sessions import SessionData, SessionStore
+from sanchex.sessions.store import SESSION_VERSION
 
 
 class SessionStoreTests(unittest.TestCase):

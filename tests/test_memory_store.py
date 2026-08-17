@@ -6,14 +6,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-import memory_store
-from memory_store import (
-    MEMORY_TYPES,
+from sanchex.memory import (
     MemoryResult,
     MemoryStore,
     current_memory_runtime,
-    isolated_memory_runtime,
     memory_runtime,
+)
+from sanchex.memory import store as memory_store
+from sanchex.memory.models import MEMORY_TYPES
+from sanchex.memory.runtime import (
+    isolated_memory_runtime,
     memory_source_ref,
 )
 

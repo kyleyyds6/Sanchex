@@ -8,11 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import config
-import main
-from context import MEMORY_CONTEXT_MARKER, ConversationContext
-from memory_store import MemoryStore
-from session_store import SessionData, SessionStore
+from sanchex import app as main
+from sanchex import config
+from sanchex.context import ConversationContext
+from sanchex.context.conversation import MEMORY_CONTEXT_MARKER
+from sanchex.memory import MemoryStore
+from sanchex.sessions import SessionData, SessionStore
 
 
 class MainSessionTests(unittest.TestCase):

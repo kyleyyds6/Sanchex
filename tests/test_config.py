@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import config
+from sanchex import config
 
 
 class ConfigPathTests(unittest.TestCase):

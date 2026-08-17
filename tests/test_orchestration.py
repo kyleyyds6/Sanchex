@@ -3,9 +3,9 @@ import unittest
 from dataclasses import FrozenInstanceError
 from unittest.mock import patch
 
-import orchestration
-import session_store
-from subagent import SubagentExecution
+from sanchex.agents.subagent.runtime import SubagentExecution
+from sanchex.orchestration import runtime as orchestration
+from sanchex.sessions import store as session_store
 
 
 def task(task_id, text=None, kind="research"):

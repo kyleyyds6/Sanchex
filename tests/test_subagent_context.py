@@ -1,10 +1,11 @@
 import unittest
 from unittest.mock import patch
 
-import config
-import subagent
-from context import MEMORY_CONTEXT_MARKER, ConversationContext
-from memory_store import (
+from sanchex import config
+from sanchex.agents.subagent import runtime as subagent
+from sanchex.context import ConversationContext
+from sanchex.context.conversation import MEMORY_CONTEXT_MARKER
+from sanchex.memory import (
     MemoryStore,
     current_memory_runtime,
     memory_runtime,

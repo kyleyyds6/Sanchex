@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import config
-import hooks
+from sanchex import config
+from sanchex.hooks import runtime as hooks
 
 
 MAIN_LOOP = importlib.import_module("sanchex.agents.main.loop")

@@ -20,7 +20,8 @@ context:
    runs after it. A blocker becomes the tool-result content and the handler is
    skipped.
 6. `main.py` prints text blocks from the last assistant message and atomically
-   saves the bounded summary and file-operation metadata.
+   saves the bounded summary and file-operation metadata under the configured
+   Sanchex runtime directory.
 
 There is no async task, thread, queue, HTTP route, or database transaction in
 this flow. Do not describe a new feature as asynchronous unless its task
@@ -109,10 +110,12 @@ and keeps raw manifest text. `setup_skills` then rebuilds `config.SYSTEM` with
 the discovered catalog. Unknown names return an actionable `Error: unknown
 skill ...` string rather than raising.
 
-`config.py` loads `.env` at import time, sets `WORKDIR` to `Path.cwd()`, creates
-the Anthropic client, and requires `MODEL_ID`. These import-time side effects
-are current behavior: tests and tools that import runtime modules must provide a
-valid environment and must restore any global prompt or registry they change.
+`config.py` loads `.env` at import time, sets `WORKDIR` to `Path.cwd()`, resolves
+`SANCHEX_HOME` on demand, creates the Anthropic client, and requires `MODEL_ID`.
+An empty `SANCHEX_HOME` means `<WORKDIR>/.sanchex`; a relative value is anchored
+to `WORKDIR`. These import-time side effects are current behavior: tests and
+tools that import runtime modules must provide a valid environment and must
+restore any global prompt or registry they change.
 
 ## Restricted Subagents
 

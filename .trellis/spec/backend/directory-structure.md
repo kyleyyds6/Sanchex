@@ -19,9 +19,12 @@ package migration.
 ├── state.py
 ├── subagent.py
 ├── tools.py
+├── .env.example
 ├── requirements.txt
 ├── tests/
 │   └── test_<area>.py
+├── .sanchex/
+│   └── runtime/             # local, gitignored Sanchex session state
 └── .trellis/
     ├── spec/
     ├── tasks/
@@ -45,7 +48,7 @@ module layout.
 | `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
 | `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
 | `subagent.py` | The restricted subagent adapter and extraction of its latest text response. It reuses `agent_loop`; it does not own a second loop. |
-| `config.py` | Import-time environment loading, working directory, Anthropic client, model ID, and mutable system prompt. |
+| `config.py` | Import-time environment loading, working directory, configurable Sanchex home, Anthropic client, model ID, and mutable system prompt. |
 | `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
 | `tests/` | Standard-library `unittest` cases split by runtime area. |
 

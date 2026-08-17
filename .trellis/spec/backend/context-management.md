@@ -31,11 +31,33 @@ SessionStore(root).load(session_id) -> tuple[SessionData, str | None]
 SessionStore(root).save(data) -> str | None
 
 run_subagent_task(task, *, context: ConversationContext | None = None) -> str
+
+config.resolve_sanchex_home(value, workdir) -> Path
+config.sanchex_home() -> Path
 ```
 
+### Design Decision: Keep Sanchex Runtime State Outside `.trellis`
+
+`.trellis/` is owned by Trellis and contains workflow/task state. Sanchex uses
+the project-local `.sanchex` directory by default so its summaries and file
+metadata cannot be mistaken for Trellis active-task JSON. `SANCHEX_HOME` is the
+explicit escape hatch for users who need the runtime state elsewhere.
+
+```text
+SANCHEX_HOME unset  -> <cwd>/.sanchex/runtime/sessions
+SANCHEX_HOME=custom -> <cwd>/<custom>/runtime/sessions   # relative value
+```
+
+The CLI keeps a read-only compatibility path for old archives, but never writes
+new Sanchex state back into `.trellis`.
+
 `main._open_session()` stores runtime state under
-`.trellis/.runtime/sessions/`. `SANCHEX_SESSION_ID` selects a recoverable
-session; when it is absent, each CLI process receives a new one-shot ID.
+`<SANCHEX_HOME>/runtime/sessions/`. When `SANCHEX_HOME` is unset or empty, its
+default is `<cwd>/.sanchex`; relative values are resolved from `config.WORKDIR`
+and absolute values are used directly. `SANCHEX_SESSION_ID` selects a
+recoverable session; when it is absent, each CLI process receives a new
+one-shot ID. A `.env` entry uses the root-directory form
+`SANCHEX_HOME=.sanchex`; callers must not append `runtime/sessions` themselves.
 
 ### 3. Contracts
 
@@ -62,6 +84,11 @@ session; when it is absent, each CLI process receives a new one-shot ID.
   envelopes are not passed through the success truncator.
 - Session JSON is versioned, written through a same-directory temporary file,
   flushed, and atomically replaced. Session paths remain inside the store root.
+- If the new session file is absent, the CLI may read the matching legacy file
+  from `<cwd>/.trellis/.runtime/sessions/`; every save still targets the
+  configured Sanchex directory and never deletes the legacy file. A corrupt or
+  unsupported file already present in the new directory is authoritative and
+  must not fall back to stale legacy state.
 - Loaded event strings are redacted and loaded paths are normalized again;
   persisted data is not trusted merely because this process wrote it earlier.
 - Subagents use no main-session context by default. Programmatic callers may
@@ -80,6 +107,10 @@ session; when it is absent, each CLI process receives a new one-shot ID.
 | Summary or event contains an assignment-shaped secret, quoted secret, bearer token, or API token | Replace the credential value before injection or persistence. |
 | Session file is missing or disappears during load | Return an empty `SessionData` with no diagnostic. |
 | Session JSON is unreadable, oversized, invalid, wrong-version, or belongs to another key | Return empty state and a fixed bounded diagnostic; do not overwrite the archive during load. |
+| `SANCHEX_HOME` is empty | Use `<cwd>/.sanchex`. |
+| `SANCHEX_HOME` is relative | Resolve it against `config.WORKDIR`, not the process's later `cwd`. |
+| New session file is absent and a legacy file exists | Load the legacy state, then write the next save to the new directory without deleting the old file. |
+| New session file is present but invalid | Return its diagnostic and empty state; do not fall back to the legacy file. |
 | Atomic session save fails | Remove the temporary file when possible and return `Session data could not be saved`. |
 
 ### 5. Good / Base / Bad Cases
@@ -91,6 +122,14 @@ session; when it is absent, each CLI process receives a new one-shot ID.
   with no injected marker and no dropped messages.
 - Bad: deleting old messages in place, retaining a `tool_use` without its
   matching result, persisting file content, or trusting a path from session JSON.
+- Good directory case: a valid legacy archive is read only when the configured
+  archive is absent; the next save creates the configured archive and leaves
+  the legacy file untouched.
+- Base directory case: an empty `SANCHEX_HOME` and no archives produce an empty
+  context whose future saves target `<cwd>/.sanchex/runtime/sessions/`.
+- Bad directory case: hard-coding new state under `.trellis`, appending
+  `runtime/sessions` inside `SANCHEX_HOME`, or replacing an invalid configured
+  archive with stale legacy state.
 
 ### 6. Tests Required
 
@@ -104,8 +143,13 @@ session; when it is absent, each CLI process receives a new one-shot ID.
   request copy while original history and failure envelopes stay compatible.
 - `tests/test_tools.py`: direct bash/read/glob output limits plus empty-result
   strings.
-- `tests/test_main_session.py`: explicit restore, default ID isolation, corrupt
-  fallback, and final save on EOF.
+- `tests/test_config.py`: assert that empty/default input resolves to
+  `<workdir>/.sanchex`, relative input remains under `workdir`, absolute input
+  remains absolute, and `sanchex_home()` reads the process environment.
+- `tests/test_main_session.py`: explicit restore, default ID isolation,
+  configured directories, legacy migration, corrupt-new precedence, and final
+  save on EOF. Assert the exact `store.root`, existence of the new archive,
+  survival of the legacy archive, and the unreadable-new diagnostic.
 - `tests/test_subagent_context.py`: default isolation, explicit forwarding, and
   continued exclusion of recursive delegation.
 
@@ -130,4 +174,20 @@ response = client.messages.create(
     messages=request.messages,
 )
 messages.append({"role": "assistant", "content": response.content})
+```
+
+Wrong: make Sanchex a second writer in Trellis's runtime directory.
+
+```python
+store = SessionStore(config.WORKDIR / ".trellis" / ".runtime" / "sessions")
+data, diagnostic = store.load(session_id)
+```
+
+Correct: derive the write store from `SANCHEX_HOME` and keep legacy selection
+inside the CLI migration boundary.
+
+```python
+store = SessionStore(config.sanchex_home() / "runtime" / "sessions")
+data, diagnostic = _load_session(store, session_id)
+# _save_session(store, ...) always writes the configured store.
 ```

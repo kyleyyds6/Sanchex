@@ -5,6 +5,7 @@ from typing import Any, Iterable
 
 from agent import AgentRunState, agent_loop, latest_response_text
 from context import ContextBudget, ConversationContext
+from memory_store import isolated_memory_runtime
 from tools import TOOL_HANDLERS, TOOLS
 
 
@@ -20,6 +21,8 @@ FORBIDDEN_SUBAGENT_TOOL_NAMES = frozenset({
     "edit_file",
     "todo_write",
     "subagent",
+    "memory_propose",
+    "memory_search",
 })
 DEFAULT_MAX_ITERATIONS = 20
 DEFAULT_TIMEOUT_SECONDS = 120
@@ -219,18 +222,19 @@ def execute_subagent_task(
     messages: list[dict[str, Any]] = [{"role": "user", "content": task}]
     run_state = AgentRunState()
     try:
-        agent_loop(
-            messages,
-            tools=tools,
-            handlers=handlers,
-            system=system,
-            agent_name=agent_name,
-            max_iterations=max_iterations,
-            audit_log=audit_log,
-            context=leaf_context,
-            deadline=deadline,
-            run_state=run_state,
-        )
+        with isolated_memory_runtime(), leaf_context.isolated_memory_context():
+            agent_loop(
+                messages,
+                tools=tools,
+                handlers=handlers,
+                system=system,
+                agent_name=agent_name,
+                max_iterations=max_iterations,
+                audit_log=audit_log,
+                context=leaf_context,
+                deadline=deadline,
+                run_state=run_state,
+            )
     except Exception as exc:
         return SubagentExecution(
             status="failure",

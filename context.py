@@ -2,16 +2,19 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 SESSION_CONTEXT_MARKER = "[session-context]"
+MEMORY_CONTEXT_MARKER = "[memory-context]"
 DEFAULT_CONTEXT_CHARS = 32_000
 DEFAULT_TOOL_OUTPUT_CHARS = 12_000
 DEFAULT_SUMMARY_CHARS = 4_000
+DEFAULT_MEMORY_CONTEXT_CHARS = 3_000
 DEFAULT_FILE_EVENTS = 64
 MAX_EVENT_FIELD_CHARS = 256
 MAX_SUMMARY_ITEM_CHARS = 320
@@ -61,6 +64,7 @@ class ContextBudget:
     max_chars: int = DEFAULT_CONTEXT_CHARS
     max_tool_output_chars: int = DEFAULT_TOOL_OUTPUT_CHARS
     max_summary_chars: int = DEFAULT_SUMMARY_CHARS
+    max_memory_chars: int = DEFAULT_MEMORY_CONTEXT_CHARS
     max_file_events: int = DEFAULT_FILE_EVENTS
     max_event_field_chars: int = MAX_EVENT_FIELD_CHARS
     max_summary_item_chars: int = MAX_SUMMARY_ITEM_CHARS
@@ -69,6 +73,7 @@ class ContextBudget:
         _validate_limit("max_chars", self.max_chars)
         _validate_limit("max_tool_output_chars", self.max_tool_output_chars)
         _validate_limit("max_summary_chars", self.max_summary_chars, allow_zero=True)
+        _validate_limit("max_memory_chars", self.max_memory_chars, allow_zero=True)
         _validate_limit("max_file_events", self.max_file_events, allow_zero=True)
         _validate_limit("max_event_field_chars", self.max_event_field_chars)
         _validate_limit("max_summary_item_chars", self.max_summary_item_chars)
@@ -438,6 +443,7 @@ class ConversationContext:
         self.budget = budget or ContextBudget()
         self.workdir = workdir.resolve() if workdir is not None else None
         self.summary = _bounded_tail(redact_sensitive_text(str(summary)), self.budget.max_summary_chars)
+        self._memory_context = ""
         self.file_events = self._load_events(file_events or [])
         self._next_event_seq = max(
             (
@@ -556,6 +562,25 @@ class ConversationContext:
     def export_state(self) -> tuple[str, list[dict[str, object]]]:
         return self.summary, deepcopy(self.file_events)
 
+    def set_memory_context(self, text: object) -> None:
+        """Replace the ephemeral memory block used by the next request view."""
+        value = redact_sensitive_text(str(text)).strip() if text is not None else ""
+        body_limit = max(
+            0,
+            self.budget.max_memory_chars - len(MEMORY_CONTEXT_MARKER) - 1,
+        )
+        self._memory_context = value[:body_limit] if body_limit else ""
+
+    @contextmanager
+    def isolated_memory_context(self) -> Iterator[None]:
+        """Temporarily hide request-scoped memory from a nested execution."""
+        previous = self._memory_context
+        self._memory_context = ""
+        try:
+            yield
+        finally:
+            self._memory_context = previous
+
     def _append_summary(self, groups: Sequence[_MessageGroup]) -> bool:
         lines: list[str] = []
         for group in groups:
@@ -613,6 +638,24 @@ class ConversationContext:
             else SESSION_CONTEXT_MARKER
         )
 
+    def _render_memory_context(self, max_chars: int | None = None) -> str:
+        if not self._memory_context:
+            return ""
+        limit = self.budget.max_memory_chars
+        if max_chars is not None:
+            limit = min(limit, max(0, max_chars))
+        if limit < len(MEMORY_CONTEXT_MARKER) + 1:
+            return ""
+        remaining = limit - len(MEMORY_CONTEXT_MARKER) - 1
+        body = self._memory_context[:remaining]
+        return f"{MEMORY_CONTEXT_MARKER}\n{body}" if body else ""
+
+    @staticmethod
+    def _join_context(session_text: str, memory_text: str) -> str:
+        return "\n\n".join(
+            text for text in (session_text, memory_text) if text
+        )
+
     def build_request(
         self,
         system: str,
@@ -621,7 +664,11 @@ class ConversationContext:
         """生成受预算约束的请求副本，保留调用方原始历史。"""
         groups = _group_messages(messages)
         original_chars = len(system) + _value_size(messages)
-        existing_context = self._render_context()
+        memory_context = self._render_memory_context()
+        existing_context = self._join_context(
+            self._render_context(),
+            memory_context,
+        )
         full_messages = _inject_context(messages, existing_context)
         full_chars = len(system) + _value_size(full_messages)
         if full_chars <= self.budget.max_chars:
@@ -665,7 +712,10 @@ class ConversationContext:
             required.add(latest_tool)
 
         reserved_context = min(
-            self.budget.max_summary_chars + _CONTEXT_ENVELOPE_CHARS,
+            self.budget.max_summary_chars
+            + len(memory_context)
+            + (2 if memory_context else 0)
+            + _CONTEXT_ENVELOPE_CHARS,
             max(0, self.budget.max_chars - len(system)),
         )
         message_budget = max(0, self.budget.max_chars - len(system) - reserved_context)
@@ -684,7 +734,10 @@ class ConversationContext:
 
         dropped = [group for group in groups if group.index not in selected]
         summary_updated = self._append_summary(dropped)
-        context_text = self._render_context()
+        context_text = self._join_context(
+            self._render_context(),
+            memory_context,
+        )
 
         def assemble() -> list[dict[str, Any]]:
             chosen = [
@@ -706,7 +759,10 @@ class ConversationContext:
             selected.remove(group.index)
             dropped.append(group)
             summary_updated = self._append_summary([group]) or summary_updated
-            context_text = self._render_context()
+            context_text = self._join_context(
+                self._render_context(),
+                memory_context,
+            )
             request_messages = assemble()
             request_chars = len(system) + _value_size(request_messages)
 
@@ -728,7 +784,10 @@ class ConversationContext:
                 - _value_size(without_context)
                 - _CONTEXT_ENVELOPE_CHARS,
             )
-            context_text = self._render_context(remaining)
+            bounded_memory = self._render_memory_context(remaining)
+            memory_cost = len(bounded_memory) + (2 if bounded_memory else 0)
+            bounded_session = self._render_context(max(0, remaining - memory_cost))
+            context_text = self._join_context(bounded_session, bounded_memory)
             request_messages = assemble()
             request_chars = len(system) + _value_size(request_messages)
 

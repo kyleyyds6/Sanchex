@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -8,10 +9,88 @@ from unittest.mock import patch
 
 import config
 import main
+from context import MEMORY_CONTEXT_MARKER, ConversationContext
+from memory_store import MemoryStore
 from session_store import SessionData, SessionStore
 
 
 class MainSessionTests(unittest.TestCase):
+    def test_memory_commands_are_exact_direct_cli_operations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MemoryStore(Path(temporary))
+            proposed = store.propose("project_fact", "Python 3.14", ["runtime"])
+            memory_id = proposed.records[0].memory_id
+
+            ordinary = main._execute_memory_command(store, "/memoryish search Python")
+            pending = main._execute_memory_command(store, "/memory pending --tag runtime")
+            malformed = main._execute_memory_command(store, "/memory pending --status all")
+            approved = main._execute_memory_command(store, f"/memory approve {memory_id}")
+            searched = main._execute_memory_command(
+                store,
+                "/memory search Python --tag runtime --status active",
+            )
+
+        self.assertEqual(ordinary, (False, ""))
+        self.assertTrue(pending[0])
+        self.assertEqual(json.loads(pending[1])["memories"][0]["id"], memory_id)
+        self.assertIn("Memory commands:", malformed[1])
+        self.assertTrue(json.loads(approved[1])["changed"])
+        self.assertEqual(json.loads(searched[1])["memories"][0]["id"], memory_id)
+
+    def test_memory_is_shared_across_sessions_and_cleared_on_no_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MemoryStore(Path(temporary) / "memory")
+            proposed = store.propose(
+                "project_fact",
+                "The service uses SQLite",
+                ["database"],
+            )
+            store.approve(proposed.records[0].memory_id)
+            first = ConversationContext()
+            second = ConversationContext()
+
+            main._prepare_memory_context(store, first, "SQLite database")
+            main._prepare_memory_context(store, second, "SQLite")
+            first_view = first.build_request(
+                "system",
+                [{"role": "user", "content": "continue"}],
+            )
+            second_view = second.build_request(
+                "system",
+                [{"role": "user", "content": "continue"}],
+            )
+            main._prepare_memory_context(store, first, "unrelated request")
+            cleared_view = first.build_request(
+                "system",
+                [{"role": "user", "content": "next"}],
+            )
+
+        self.assertIn(MEMORY_CONTEXT_MARKER, json.dumps(first_view.messages))
+        self.assertIn(MEMORY_CONTEXT_MARKER, json.dumps(second_view.messages))
+        self.assertNotIn(MEMORY_CONTEXT_MARKER, json.dumps(cleared_view.messages))
+
+    def test_memory_startup_repairs_projection_and_bounds_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary)
+            root = workdir / ".sanchex" / "runtime" / "memory"
+            root.mkdir(parents=True)
+            (root / "events.jsonl").write_text(
+                "\n".join("{bad" for _ in range(100)),
+                encoding="utf-8",
+            )
+            output = io.StringIO()
+            with (
+                patch.object(config, "WORKDIR", workdir),
+                patch.dict(os.environ, {"SANCHEX_HOME": ""}),
+                redirect_stdout(output),
+            ):
+                store = main._open_memory_store()
+            rendered = output.getvalue()
+            self.assertTrue(store.markdown_path.is_file())
+            self.assertIn("invalid_json", rendered)
+            self.assertIn("Additional memory diagnostics omitted", rendered)
+            self.assertLessEqual(len(rendered), 12_100)
+
     def test_explicit_session_restores_summary_and_file_events(self):
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -161,6 +240,7 @@ class MainSessionTests(unittest.TestCase):
         context = object()
         with (
             patch.object(main, "trigger_hooks"),
+            patch.object(main, "_open_memory_store", return_value=object()),
             patch.object(main, "_open_session", return_value=(store, "session", context)),
             patch.object(main, "_save_session") as save_session,
             patch("builtins.input", side_effect=EOFError),
@@ -169,6 +249,32 @@ class MainSessionTests(unittest.TestCase):
             main.run_cli()
 
         save_session.assert_called_once_with(store, "session", context)
+
+    def test_cli_review_command_never_enters_model_history(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = MemoryStore(Path(temporary) / "memory")
+            candidate = memory.propose("project_fact", "Direct review only")
+            memory_id = candidate.records[0].memory_id
+            session_context = ConversationContext()
+            with (
+                patch.object(main, "trigger_hooks"),
+                patch.object(main, "_open_memory_store", return_value=memory),
+                patch.object(
+                    main,
+                    "_open_session",
+                    return_value=(object(), "session", session_context),
+                ),
+                patch.object(main, "_save_session"),
+                patch.object(main, "agent_loop") as run_agent,
+                patch(
+                    "builtins.input",
+                    side_effect=[f"/memory approve {memory_id}", "q"],
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                main.run_cli()
+            self.assertEqual(memory.load().find(memory_id).status, "active")
+            run_agent.assert_not_called()
 
 
 if __name__ == "__main__":

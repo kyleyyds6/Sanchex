@@ -69,6 +69,9 @@ class SkillDiscoveryTests(unittest.TestCase):
 
         self.assertIn("Skills available:\n- (none discovered)", config.SYSTEM)
         self.assertIn("Use load_skill", config.SYSTEM)
+        self.assertIn("memory_search", config.SYSTEM)
+        self.assertIn("memory_propose", config.SYSTEM)
+        self.assertIn("never claim that you approved", config.SYSTEM)
         self.assertEqual(
             skills.load_skill("missing"),
             "Error: unknown skill 'missing'. Available skills: none",

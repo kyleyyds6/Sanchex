@@ -5,6 +5,12 @@ import subprocess
 from config import WORKDIR
 from context import bound_tool_output
 from hooks import current_agent_name
+from memory_store import (
+    MemoryResult,
+    MemoryRuntime,
+    MemoryStore,
+    current_memory_runtime,
+)
 from skills import load_skill
 from state import CURRENT_TODOS
 
@@ -125,6 +131,59 @@ def run_load_skill(name: str) -> str:
     return load_skill(name)
 
 
+def _memory_runtime_or_error() -> tuple[MemoryRuntime | None, str | None]:
+    runtime = current_memory_runtime()
+    if runtime is None:
+        return None, MemoryStore.render_result(MemoryResult(
+            error="Memory is unavailable outside a main-session turn",
+        ))
+    return runtime, None
+
+
+def run_memory_propose(
+    memory_type: str,
+    content: str,
+    tags: list[str] | None = None,
+    expires_at: str | None = None,
+    conflicts_with: list[str] | None = None,
+) -> str:
+    """提交待用户审核的跨会话记忆候选。"""
+    runtime, error = _memory_runtime_or_error()
+    if error:
+        return error
+    assert runtime is not None
+    result = runtime.store.propose(
+        memory_type,
+        content,
+        tags,
+        actor=current_agent_name(),
+        source_ref=runtime.source_ref,
+        expires_at=expires_at,
+        conflicts_with=conflicts_with,
+    )
+    return runtime.store.render_result(result)
+
+
+def run_memory_search(
+    query: str = "",
+    tags: list[str] | None = None,
+    status: str = "active",
+    limit: int = 20,
+) -> str:
+    """检索经过审核的记忆以及显式请求的其他生命周期状态。"""
+    runtime, error = _memory_runtime_or_error()
+    if error:
+        return error
+    assert runtime is not None
+    result = runtime.store.search(
+        query,
+        tags=tags,
+        status=status,
+        limit=limit,
+    )
+    return runtime.store.render_result(result)
+
+
 TOOLS = [
     {"name": "bash", "description": "Run a shell command.",
      "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}},
@@ -166,6 +225,50 @@ TOOLS = [
          },
          "required": ["name"],
      }},
+    {"name": "memory_propose",
+     "description": "Propose a concise durable memory for explicit user review; this never approves it.",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "memory_type": {
+                 "type": "string",
+                 "enum": [
+                     "user_preference",
+                     "project_fact",
+                     "technical_decision",
+                     "workflow_rule",
+                 ],
+             },
+             "content": {"type": "string"},
+             "tags": {"type": "array", "items": {"type": "string"}},
+             "expires_at": {
+                 "type": "string",
+                 "description": "Optional timezone-aware ISO-8601 expiry.",
+             },
+             "conflicts_with": {
+                 "type": "array",
+                 "items": {"type": "string"},
+                 "description": "Optional active memory IDs this candidate conflicts with.",
+             },
+         },
+         "required": ["memory_type", "content", "tags"],
+         "additionalProperties": False,
+     }},
+    {"name": "memory_search",
+     "description": "Search bounded local cross-session memory by text, tags, type, and lifecycle status.",
+     "input_schema": {
+         "type": "object",
+         "properties": {
+             "query": {"type": "string"},
+             "tags": {"type": "array", "items": {"type": "string"}},
+             "status": {
+                 "type": "string",
+                 "enum": ["active", "pending", "rejected", "archived", "all"],
+             },
+             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+         },
+         "additionalProperties": False,
+     }},
     {"name": "subagent", "description": "Delegate bounded read-only subtasks.",
      "input_schema": {
          "type": "object",
@@ -204,5 +307,7 @@ TOOLS = [
 TOOL_HANDLERS = {
     "bash": run_bash, "read_file": run_read, "write_file": run_write,
     "edit_file": run_edit, "glob": run_glob, "todo_write": run_todo_write,
-    "load_skill": run_load_skill, "subagent": run_subagent,
+    "load_skill": run_load_skill,
+    "memory_propose": run_memory_propose, "memory_search": run_memory_search,
+    "subagent": run_subagent,
 }

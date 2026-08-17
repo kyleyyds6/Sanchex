@@ -3,7 +3,12 @@ from unittest.mock import patch
 
 import config
 import subagent
-from context import ConversationContext
+from context import MEMORY_CONTEXT_MARKER, ConversationContext
+from memory_store import (
+    MemoryStore,
+    current_memory_runtime,
+    memory_runtime,
+)
 
 
 class SubagentContextTests(unittest.TestCase):
@@ -127,6 +132,42 @@ class SubagentContextTests(unittest.TestCase):
         self.assertEqual(result.status, "failure")
         self.assertEqual(result.code, "timeout")
         self.assertNotIn("must not escape", result.output)
+
+    def test_subagent_clears_inherited_memory_context_and_runtime(self):
+        context = ConversationContext()
+        context.set_memory_context("must not reach the leaf")
+        observed = {}
+
+        def complete(messages, **kwargs):
+            observed["runtime"] = current_memory_runtime()
+            view = kwargs["context"].build_request(kwargs["system"], messages)
+            observed["request"] = str(view.messages)
+            return self._complete(messages, **kwargs)
+
+        store = MemoryStore(config.WORKDIR / ".sanchex-test-memory")
+        with (
+            memory_runtime(store, "main-session") as outer_runtime,
+            patch.object(subagent, "agent_loop", side_effect=complete),
+        ):
+            result = subagent.execute_subagent_task("inspect", context=context)
+            restored = current_memory_runtime()
+
+        self.assertEqual(result.status, "success")
+        self.assertIsNone(observed["runtime"])
+        self.assertNotIn(MEMORY_CONTEXT_MARKER, observed["request"])
+        self.assertNotIn("must not reach the leaf", observed["request"])
+        self.assertIs(restored, outer_runtime)
+        restored_view = context.build_request(
+            "system",
+            [{"role": "user", "content": "main resumes"}],
+        )
+        self.assertIn(MEMORY_CONTEXT_MARKER, str(restored_view.messages))
+        self.assertIn("must not reach the leaf", str(restored_view.messages))
+        self.assertTrue(
+            {tool["name"] for tool in subagent.SUBAGENT_TOOLS}.isdisjoint(
+                {"memory_propose", "memory_search"}
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from context import (
+    MEMORY_CONTEXT_MARKER,
     SESSION_CONTEXT_MARKER,
     ContextBudget,
     ConversationContext,
@@ -14,6 +15,68 @@ from context import (
 
 
 class ContextBudgetTests(unittest.TestCase):
+    def test_memory_context_is_ephemeral_bounded_and_redacted(self):
+        messages = [{"role": "user", "content": "continue"}]
+        original = deepcopy(messages)
+        context = ConversationContext(
+            budget=ContextBudget(max_chars=1_000, max_memory_chars=140),
+            summary="session summary",
+        )
+        context.set_memory_context(
+            "Approved memories\n- api_key=memory-secret " + ("x" * 300)
+        )
+
+        view = context.build_request("system", messages)
+        encoded = json.dumps(view.messages, ensure_ascii=False)
+        summary, events = context.export_state()
+
+        self.assertEqual(messages, original)
+        self.assertIn(MEMORY_CONTEXT_MARKER, encoded)
+        self.assertIn(SESSION_CONTEXT_MARKER, encoded)
+        self.assertNotIn("memory-secret", encoded)
+        self.assertIn("[redacted]", encoded)
+        self.assertEqual(summary, "session summary")
+        self.assertEqual(events, [])
+        memory_block = encoded.split(MEMORY_CONTEXT_MARKER, 1)[1]
+        self.assertLess(len(memory_block), 200)
+
+    def test_replacing_memory_context_with_empty_prevents_cross_turn_leakage(self):
+        context = ConversationContext()
+        messages = [{"role": "user", "content": "next request"}]
+        context.set_memory_context("first-turn-memory")
+        first = context.build_request("system", messages)
+
+        context.set_memory_context("")
+        second = context.build_request("system", messages)
+
+        self.assertIn(MEMORY_CONTEXT_MARKER, json.dumps(first.messages))
+        self.assertNotIn(MEMORY_CONTEXT_MARKER, json.dumps(second.messages))
+        self.assertNotIn("first-turn-memory", json.dumps(second.messages))
+
+    def test_memory_context_respects_total_budget_and_keeps_latest_prompt(self):
+        context = ConversationContext(
+            budget=ContextBudget(
+                max_chars=500,
+                max_summary_chars=120,
+                max_memory_chars=160,
+            ),
+            summary="summary " * 40,
+        )
+        context.set_memory_context("memory " * 80)
+        messages = [
+            {"role": "user", "content": "old " * 100},
+            {"role": "assistant", "content": "answer " * 80},
+            {"role": "user", "content": "latest request"},
+        ]
+
+        view = context.build_request("system", messages)
+        encoded = json.dumps(view.messages)
+
+        self.assertLessEqual(view.report.request_chars, 500)
+        self.assertFalse(view.report.over_budget)
+        self.assertIn("latest request", encoded)
+        self.assertIn(MEMORY_CONTEXT_MARKER, encoded)
+
     def test_unclipped_request_is_an_equal_copy(self):
         messages = [{"role": "user", "content": "hello"}]
         context = ConversationContext(budget=ContextBudget(max_chars=1_000))

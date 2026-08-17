@@ -8,6 +8,7 @@ from unittest.mock import patch
 import orchestration
 import tools
 from context import DEFAULT_TOOL_OUTPUT_CHARS
+from memory_store import MemoryStore, memory_runtime
 
 
 class ToolOutputBudgetTests(unittest.TestCase):
@@ -115,6 +116,62 @@ class ToolOutputBudgetTests(unittest.TestCase):
         self.assertLessEqual(len(output), orchestration.MAX_AGGREGATE_CHARS)
         self.assertEqual(payload["status"], "policy_rejected")
         self.assertEqual(payload["code"], "invalid_request")
+
+    def test_memory_tool_surface_exposes_proposal_and_search_only(self):
+        schema_by_name = {schema["name"]: schema for schema in tools.TOOLS}
+
+        self.assertIn("memory_propose", schema_by_name)
+        self.assertIn("memory_search", schema_by_name)
+        for forbidden in ("memory_approve", "memory_reject", "memory_archive"):
+            self.assertNotIn(forbidden, schema_by_name)
+            self.assertNotIn(forbidden, tools.TOOL_HANDLERS)
+        proposal = schema_by_name["memory_propose"]["input_schema"]
+        search = schema_by_name["memory_search"]["input_schema"]
+        self.assertEqual(
+            set(proposal["properties"]),
+            {"memory_type", "content", "tags", "expires_at", "conflicts_with"},
+        )
+        self.assertEqual(
+            set(search["properties"]),
+            {"query", "tags", "status", "limit"},
+        )
+        self.assertTrue(proposal["additionalProperties"] is False)
+        self.assertTrue(search["additionalProperties"] is False)
+
+    def test_memory_handlers_stamp_runtime_source_and_never_accept_raw_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MemoryStore(Path(temporary))
+            with memory_runtime(store, "private-session-id") as runtime:
+                proposed_payload = json.loads(tools.run_memory_propose(
+                    "project_fact",
+                    "The project uses Python",
+                    ["runtime"],
+                ))
+                memory_id = proposed_payload["memories"][0]["id"]
+            store.approve(memory_id)
+            with memory_runtime(store, "second-session-id"):
+                search_payload = json.loads(tools.run_memory_search(
+                    "Python",
+                    ["runtime"],
+                ))
+
+            record = store.load().find(memory_id)
+            self.assertEqual(proposed_payload["status"], "ok")
+            self.assertEqual(search_payload["memories"][0]["id"], memory_id)
+            self.assertEqual(record.source_ref, runtime.source_ref)
+            self.assertNotIn("private-session-id", store.events_path.read_text())
+
+    def test_memory_handlers_fail_closed_outside_main_runtime(self):
+        proposed = json.loads(tools.run_memory_propose(
+            "project_fact",
+            "not persisted",
+            [],
+        ))
+        searched = json.loads(tools.run_memory_search("anything"))
+
+        self.assertEqual(proposed["status"], "error")
+        self.assertEqual(searched["status"], "error")
+        self.assertIn("outside a main-session turn", proposed["error"])
 
 
 if __name__ == "__main__":

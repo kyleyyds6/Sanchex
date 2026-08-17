@@ -102,7 +102,8 @@ def build_system() -> str:
         "Before starting any multi-step task, use todo_write to plan your steps. "
         "Update status as you go.\n"
         f"Skills available:\n{catalog}\n"
-        "Use load_skill to get full details when needed."
+        "Use load_skill to get full details when needed. "
+        f"{config.MEMORY_POLICY}"
     )
 
 

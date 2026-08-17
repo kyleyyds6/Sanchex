@@ -13,7 +13,7 @@ do not claim a structured logging contract that does not exist.
 | --- | --- |
 | `context_inject_hook` | Gray line identifying the active `WORKDIR` on each submitted prompt. |
 | `permission_hook` | Red deny-list message or yellow confirmation prompt for potentially destructive commands and workspace-outside paths. |
-| `log_hook` | Gray tool name plus a preview of the first two input values, truncated to 60 characters. |
+| `log_hook` | Built-ins: gray tool name plus a preview of the first two input values, truncated to 60 characters. `mcp__*`: public tool name plus argument keys only, never values. |
 | `large_output_hook` | Yellow warning when a tool output exceeds 100,000 characters. |
 | `summary_hook` | Gray count of `tool_result` blocks at the end of a model response. |
 
@@ -28,6 +28,11 @@ tool lifecycle: event name, agent name, tool name, workspace location, output
 size warnings, and final tool-call counts. Return `None` from observational
 hooks so they do not block the operation.
 
+For `mcp__<server>__<tool>` calls, log only the public namespaced tool name and
+bounded argument-key names. External tools may receive authentication material
+or arbitrary user data in values, so the normal value preview is forbidden for
+that namespace.
+
 When adding a hook, preserve the registration order in `hooks.py`: permission
 policy currently runs before `log_hook`, and `PostToolUse` warnings run after the
 handler has produced its result.
@@ -36,6 +41,9 @@ handler has produced its result.
 
 - Do not print environment contents, API keys, authentication tokens, or the
   contents of `.env`.
+- Do not print MCP header/env values, expanded `${NAME}` values, raw call
+  arguments, SDK exception messages, or external result bodies. Configuration
+  diagnostics use server IDs and fixed error categories only.
 - Do not expand the bounded preview into a full prompt, model response, file
   body, or arbitrary tool output.
 - Be careful with destructive-operation diagnostics: the current permission

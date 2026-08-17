@@ -15,6 +15,7 @@ package migration.
 ├── hooks.py
 ├── main.py
 ├── memory_store.py
+├── mcp_runtime.py
 ├── orchestration.py
 ├── session_store.py
 ├── skills.py
@@ -26,6 +27,7 @@ package migration.
 ├── tests/
 │   └── test_<area>.py
 ├── .sanchex/
+│   ├── mcp.json             # optional local, gitignored MCP configuration
 │   └── runtime/             # local, gitignored Sanchex runtime state
 │       ├── sessions/        # per-session summary and file metadata
 │       └── memory/          # shared events.jsonl plus generated memory.md
@@ -35,10 +37,11 @@ package migration.
     └── workspace/
 ```
 
-`config.SKILLS_DIR` points at an optional `skills/` directory. When it exists,
-`skills.py` reads one `SKILL.md` from each immediate child directory; the
-directory is not a Python package and is not part of the current checked-in
-module layout.
+`config.skill_roots()` returns the optional `<WORKDIR>/skills`,
+`<WORKDIR>/.agents/skills`, and `SANCHEX_SKILL_DIRS` roots in precedence order.
+`skills.py` reads one `SKILL.md` from each sorted immediate child directory;
+skill roots are not Python packages and the workspace is never searched
+recursively.
 
 ## Module Ownership
 
@@ -50,9 +53,10 @@ module layout.
 | `context.py` | Character-budgeted request copies, deterministic summaries, output bounds, and metadata-only file events. It does not own the loop or CLI. |
 | `session_store.py` | Versioned, bounded, atomic JSON persistence for session summary and file-event state. |
 | `memory_store.py` | Structured cross-session memory events, reducer, review transitions, deterministic retrieval, Markdown projection, and process-local runtime scope. |
+| `mcp_runtime.py` | Strict local MCP configuration, official SDK transport/session ownership, bounded discovery and invocation, namespaced main-agent registry snapshots, result normalization, and shutdown. Async SDK details do not escape its synchronous handler interface. |
 | `tools.py` | Tool implementations, Anthropic schemas, and the `TOOL_HANDLERS` registry. Keep tool-specific filesystem, shell, todo, skill, and subagent adapters here while this flat layout remains. |
 | `hooks.py` | Lifecycle callback registry, setup guard, permission policy, console hook output, and stop/output summaries. |
-| `skills.py` | Discovery and parsing of `skills/*/SKILL.md`, the skill registry, and system-prompt construction. |
+| `skills.py` | Ordered multi-root `SKILL.md` discovery, isolated parsing, bounded metadata indexing/system-prompt preview, paged search, and chunked on-demand loading. |
 | `subagent.py` | One restricted leaf-agent execution, allowlisted schema/handler construction, structured leaf results, and the legacy text adapter. It reuses `agent_loop`; it does not own a second loop. |
 | `config.py` | Import-time environment loading, working directory, configurable Sanchex home, Anthropic client, model ID, and mutable system prompt. |
 | `state.py` | The process-wide `CURRENT_TODOS` list used by the todo tool. |
@@ -71,6 +75,10 @@ module layout.
   neither the CLI, model loop, tools, nor subagent modules. `main.py` assembles
   it, `tools.py` uses only its runtime accessor, and `context.py` never parses
   memory events.
+- `main.py` composes `mcp_runtime.MCPRuntime` with the built-in schemas and
+  handlers. `mcp_runtime.py` may import lower-level output bounds from
+  `context.py`, but it must not import `main.py`, `agent.py`, or the restricted
+  subagent registries.
 - The subtask path is `tools.run_subagent` (lazy import) -> `orchestration` ->
   `subagent` -> `agent`. `subagent.py` imports the completed registries from
   `tools.py`, so `tools.py` must not import either orchestration module at

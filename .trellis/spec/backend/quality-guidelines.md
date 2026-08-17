@@ -23,6 +23,10 @@ Run it from the repository root with the root available on `PYTHONPATH`.
   arguments, not hidden imports or terminal concerns.
 - Add or rename a tool in both `tools.TOOLS` and `tools.TOOL_HANDLERS`; review
   the exact name and required schema fields together.
+- Keep dynamic MCP tools out of both module-level built-in registries. Assert
+  that `MCPRuntime.tools`/`handlers` are aligned copied main-agent snapshots and
+  that restricted/trusted subagent registries contain no `mcp__*` or
+  `list_skills` entries.
 - Preserve hook order and the first non-`None` blocking result in
   `hooks.trigger_hooks`.
 - Keep `subagent.SUBAGENT_TOOLS` and `SUBAGENT_HANDLERS` aligned and exactly
@@ -72,7 +76,8 @@ before extending it:
   project-defined response types;
 - shell and path safety is primarily enforced by `PreToolUse`, not by every
   handler;
-- the runtime is synchronous, with no concurrency or async abstraction.
+- the agent/tool boundary is synchronous; only `mcp_runtime.py` owns a private
+  asyncio loop thread and its lifecycle must remain fully hidden and bounded.
 
 Do not hide these limitations with a broad refactor during an unrelated task.
 If a change relies on one of them, state the dependency in its design and test
@@ -92,6 +97,10 @@ the affected global state or hook path explicitly.
   synchronous call may cross the deadline before the next boundary.
 - A new validation command or dependency described as project policy when it is
   not present in repository configuration.
+- Entering an MCP SDK/AnyIO context in one asyncio task and exiting it from
+  another, or passing an un-entered HTTP client context into the transport.
+- Building a complete untrusted MCP result in memory before enforcing block,
+  node, depth, string, and total-output bounds.
 
 ## Review Checklist
 
@@ -107,6 +116,8 @@ the affected global state or hook path explicitly.
   produce causal `chain_blocked` records without calling their runners?
 - Does aggregate truncation preserve every task's metadata, and are task/audit
   bodies absent from `SessionStore` and persistent files?
+- Do MCP registries remain main-only, aligned, copied, bounded, and redacted,
+  and does every startup/CLI failure path still close the runtime?
 
 ## ReAct Regression Checklist
 
@@ -141,3 +152,20 @@ stage order and these invariants:
 - Save and restore any touched `config.SYSTEM`, `config.client`, skill/hook
   registry, setup flag, or todo list. Task-kind instructions must not mutate
   process-wide system text.
+
+## MCP And Skill Loading Regression Checklist
+
+- Use injectable async fakes and SDK-shaped context managers; do not require a
+  live process, network service, or real timeout sleep.
+- Assert SDK transport/client contexts enter and exit in the same owner task,
+  the Streamable HTTP transport receives the entered client object, and
+  repeated close remains safe after partial startup.
+- Cover one failed or discovery-timeout server followed by a healthy server,
+  server/tool/diagnostic caps, pagination and normalized collisions, copied
+  registry snapshots, stopped-loop submission, and bounded multimodal results.
+- Cover ordered/de-duplicated skill roots, bad UTF-8/frontmatter/names,
+  first-wins duplicates, prompt preview limits, metadata paging, and complete
+  large-body retrieval through explicit offsets.
+- Restore `SANCHEX_SKILL_DIRS`, `config.SYSTEM`, `skills.SKILLS_DIR`, and
+  `SKILL_REGISTRY` in fixtures. Assert the built-in and restricted registries
+  remain unchanged after MCP/skill tests.

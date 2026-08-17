@@ -5,15 +5,16 @@
 The runtime is synchronous and uses a mutable message list as the conversation
 context:
 
-1. `main.py` calls `trigger_hooks("Setup")`, synchronizes the generated memory
-   Markdown, and opens a one-shot or explicitly named session.
+1. `main.py` calls `trigger_hooks("Setup")`, loads optional MCP tools,
+   synchronizes the generated memory Markdown, and opens a one-shot or
+   explicitly named session.
 2. An exact `/memory` command is executed directly by the CLI before hooks,
    model history, or `agent_loop`. For an ordinary query, `main.py` calls
    `trigger_hooks("UserPromptSubmit", query)`, replaces the request-scoped
    relevant-memory block, and appends a user message.
-3. `main.py` invokes `agent.agent_loop` with `tools.TOOLS`,
-   `tools.TOOL_HANDLERS`, and the session's `ConversationContext`; the built-in
-   registries include the two model-visible memory adapters.
+3. `main.py` invokes `agent.agent_loop` with the merged runtime tools and
+   handlers, including the two model-visible memory adapters, and the session's
+   `ConversationContext`.
 4. `agent_loop` selects the shared `config.SYSTEM` and `config.MODEL` defaults,
    enters `hooks.agent_context`, and delegates to `_agent_loop`.
 5. `_agent_loop` builds a bounded request copy when context management is
@@ -27,9 +28,11 @@ context:
    saves the bounded summary and file-operation metadata under the configured
    Sanchex runtime directory.
 
-There is no async task, thread, queue, HTTP route, or database transaction in
-this flow. Do not describe a new feature as asynchronous unless its task
-explicitly changes that runtime contract.
+The agent loop and every handler boundary remain synchronous. The only async
+exception is private to `mcp_runtime.py`: one daemon thread owns one asyncio
+loop and all external MCP SDK contexts. No asyncio object escapes into
+`agent_loop`, and the runtime still has no HTTP route, queue, or database
+transaction.
 
 ## Shared Agent Loop
 
@@ -74,6 +77,12 @@ Adding a tool requires two synchronized edits in `tools.py`:
 - an Anthropic input schema in `TOOLS`, including the exact public tool name and
   required fields; and
 - a callable with the same name in `TOOL_HANDLERS`.
+
+Dynamic MCP tools are the deliberate exception to editing those module-level
+registries. `main.py` passes built-ins into `MCPRuntime.load` and receives
+deep-copied, aligned schemas/handlers for that main-agent run. Never mutate the
+built-in registries or derive a restricted subagent registry from the merged
+MCP snapshot.
 
 The handler receives the schema's named fields as keyword arguments and returns
 text consumed as `tool_result.content`. An unknown name produces a structured
@@ -123,11 +132,14 @@ different event order. Setup state is process-wide via `_SETUP_COMPLETE`, and
 
 ## Skills And Configuration
 
-`skills._scan_skills` clears `SKILL_REGISTRY`, scans sorted immediate child
-directories for `SKILL.md`, parses the project's deliberately flat frontmatter,
-and keeps raw manifest text. `setup_skills` then rebuilds `config.SYSTEM` with
-the discovered catalog. Unknown names return an actionable `Error: unknown
-skill ...` string rather than raising.
+`skills._scan_skills` clears `SKILL_REGISTRY`, scans the ordered roots from
+`config.skill_roots()`, and considers sorted immediate child directories only.
+It parses deliberately flat frontmatter, isolates invalid/unreadable entries,
+keeps the first exact duplicate name, and stores raw manifest text. Setup puts
+only a bounded metadata preview into `config.SYSTEM`; `list_skills` searches and
+pages the full metadata index, while `load_skill(name, offset=0)` loads one
+bounded body chunk on demand. Unknown names return bounded actionable
+`Error: ...` text rather than raising or injecting the full catalog.
 
 `config.py` loads `.env` at import time, sets `WORKDIR` to `Path.cwd()`, resolves
 `SANCHEX_HOME` on demand, creates the Anthropic client, and requires `MODEL_ID`.
@@ -135,6 +147,163 @@ An empty `SANCHEX_HOME` means `<WORKDIR>/.sanchex`; a relative value is anchored
 to `WORKDIR`. These import-time side effects are current behavior: tests and
 tools that import runtime modules must provide a valid environment and must
 restore any global prompt or registry they change.
+
+## Scenario: MCP And On-Demand Skill Loading
+
+### 1. Scope / Trigger
+
+Use this contract whenever code changes external MCP configuration, SDK
+transport/session lifecycle, dynamic main-agent tools, skill discovery roots,
+or model-visible skill catalogs/bodies. These boundaries accept local and
+external data, so validation, size bounds, redaction, and cleanup are part of
+the feature rather than optional hardening.
+
+### 2. Signatures
+
+```python
+def skill_roots() -> tuple[Path, ...]: ...
+def mcp_config_path() -> Path: ...
+
+class MCPRuntime:
+    @classmethod
+    def load(
+        cls,
+        *,
+        base_tools: list[dict],
+        base_handlers: Mapping[str, Callable[..., str]],
+        config_path: Path,
+        workdir: Path,
+        connection_factory: ConnectionFactory | None = None,
+    ) -> "MCPRuntime": ...
+
+    @property
+    def tools(self) -> list[dict]: ...
+    @property
+    def handlers(self) -> dict[str, Callable[..., str]]: ...
+    @property
+    def diagnostics(self) -> tuple[str, ...]: ...
+    def close(self) -> None: ...
+
+def setup_skills() -> tuple[str, ...]: ...
+def list_skills(query: str = "", offset: int = 0, limit: int = 20) -> str: ...
+def load_skill(name: str, offset: int = 0) -> str: ...
+```
+
+### 3. Contracts
+
+- `<SANCHEX_HOME>/mcp.json` is optional. Its exact top-level shape is
+  `{"mcpServers": {<server-id>: <server-config>}}`, and declaration order is
+  significant. Server IDs match `[A-Za-z0-9_-]{1,64}`.
+- Runtime dependencies are declared directly as `mcp>=2,<3` and
+  `httpx2>=2.5,<3`; the latter supplies the public timeout object passed to the
+  SDK's Streamable HTTP client factory.
+- `stdio` accepts `command`, optional string `args[]`, string-map `env`, `cwd`,
+  and timeouts. `streamable-http` accepts an `http`/`https` `url`, string-map
+  `headers`, and timeouts. `transport` may be inferred only when exactly one of
+  `command` or `url` is present. Unknown/mixed fields invalidate that entry.
+- `${NAME}` expands in string configuration fields. A missing variable
+  invalidates only that server; expanded values, raw exceptions, headers,
+  arguments, and result bodies never appear in diagnostics.
+- Connect/discovery defaults to 10 seconds and calls default to 60 seconds;
+  configured values must be positive finite numbers at most 300. At most 16
+  servers and 128 discovered tools are accepted, with bounded diagnostics.
+- Public names are stable `mcp__<server>__<tool>` identifiers. Invalid schemas
+  and any normalized collision are skipped before publication. `tools` and
+  `handlers` are deep-copied aligned snapshots and built-in registries remain
+  unchanged.
+- One daemon asyncio loop serves all MCP servers. Each `_SDKConnection` creates
+  one long-lived owner task; that same task must enter and exit its SDK `Client`
+  and transport contexts. Calls use the same loop plus a per-server lock, while
+  the public handler waits synchronously with a bounded bridge timeout.
+- stdio uses `StdioServerParameters` and `stdio_client`. Streamable HTTP enters
+  the object from `create_mcp_http_client` before passing that client into
+  `streamable_http_client`; never pass the context-manager wrapper itself.
+- Tool text/structured results are bounded during traversal/serialization,
+  before concatenation. Image/audio bodies are omitted and represented only by
+  bounded metadata. `is_error=True` and transport failures become redacted
+  `Error: MCP ...` strings.
+- `close()` is idempotent: reject new calls, cancel pending bridge futures,
+  request bounded connection cleanup on the owner loop, then stop/join the
+  daemon thread. `main.py` protects it with `finally`, including when memory or
+  session persistence raises.
+- Skill roots are `<WORKDIR>/skills`, `<WORKDIR>/.agents/skills`, then
+  `SANCHEX_SKILL_DIRS` split by `os.pathsep`, resolved and de-duplicated in that
+  order. First exact skill name wins; every bad entry is isolated.
+- The prompt preview is bounded by entries and characters. `list_skills` returns
+  metadata only with `limit` 1..30. A small manifest is returned unchanged;
+  a large manifest is retrieved through explicit `next_offset` chunks, each at
+  most 11,000 characters.
+- MCP and `list_skills` are main-agent capabilities. Restricted subagents keep
+  their explicit built-in allowlists and may use only the existing
+  `load_skill(name, offset=0)` adapter.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required behavior |
+| --- | --- |
+| MCP file missing | Built-ins only, no diagnostic, no loop thread |
+| Invalid JSON/top-level shape | MCP disabled with one bounded fixed diagnostic |
+| Invalid/unreachable/discovery-timeout server | Close/skip only that server and continue later entries |
+| Invalid/colliding/over-cap tool | Skip it; retain healthy tools and aligned registries |
+| Call exceeds configured timeout | Return `Error: Timeout (<seconds>s)`; ReAct maps it to retryable `timeout` |
+| SDK `is_error`, disconnect, or exception | Return redacted `Error: MCP ...`; ReAct maps it to `tool_error` |
+| Runtime closes during/later than a call | Cancel/reject safely; repeated `close()` is a no-op |
+| Skill root absent | Ignore it without diagnostic |
+| Skill unreadable, invalid UTF-8/frontmatter/name | Skip entry and continue with a bounded diagnostic |
+| Duplicate skill name | Keep the first entry and diagnose the later duplicate |
+| Invalid list/load paging values | Return bounded `Error: ...`; never raise into the agent loop |
+| Catalog/body exceeds prompt/result bound | Preview/paginate/chunk with an explicit continuation marker |
+
+### 5. Good / Base / Bad Cases
+
+- Good: one server times out during discovery, its connection closes, and a
+  later healthy server still publishes a callable namespaced tool.
+- Base: no `mcp.json` and no skill directories leave built-ins intact, inject a
+  small empty catalog, and start no background thread.
+- Bad: mutating global built-in registries, exposing MCP tools to subagents,
+  entering and exiting an AnyIO/SDK context from different asyncio tasks,
+  logging secret values, or building an unbounded result before truncation.
+
+### 6. Tests Required
+
+- `tests/test_mcp_runtime.py`: both transport configurations and SDK-shaped
+  context lifecycle, owner-task identity, entered HTTP client use, strict
+  validation/redaction, pagination/collisions, server/tool/diagnostic caps,
+  discovery and call timeout isolation, bounded result normalization, copied
+  registry snapshots, stopped-loop submission, cleanup, and idempotent close.
+- `tests/test_config.py`, `tests/test_skills.py`, and `tests/test_tools.py`:
+  ordered/de-duplicated roots, malformed entries, first-wins duplicates,
+  bounded catalog/search/pages/chunks, and schema-handler alignment.
+- `tests/test_main_session.py` and `tests/test_subagent_context.py`: merged tools
+  only reach the main loop; every normal/error/interrupt/session-save path closes
+  MCP; restricted registries never gain MCP or `list_skills`.
+- `tests/test_agent.py` and `tests/test_hooks.py`: positive finite timeout text
+  maps to one retryable timeout, while MCP logs expose argument keys but never
+  values. Use fakes and immediate exceptions, never live servers or real waits.
+
+### 7. Wrong vs Correct
+
+Wrong: construct SDK contexts per call or publish into global registries.
+
+```python
+TOOLS.extend(discovered_tools)
+return asyncio.run(client.call_tool(name, arguments))
+```
+
+Correct: keep SDK ownership behind one runtime and inject copied main-agent
+snapshots into the existing synchronous loop.
+
+```python
+runtime = MCPRuntime.load(
+    base_tools=TOOLS,
+    base_handlers=TOOL_HANDLERS,
+    config_path=config.mcp_config_path(),
+)
+try:
+    agent_loop(history, tools=runtime.tools, handlers=runtime.handlers)
+finally:
+    runtime.close()
+```
 
 ## Scenario: Bounded Subtask Orchestration
 
@@ -263,6 +432,8 @@ agent_loop(
 
 `config.SYSTEM`, `config.client`, `skills.SKILL_REGISTRY`, `hooks.HOOKS`,
 `hooks._SETUP_COMPLETE`, and `state.CURRENT_TODOS` are module-level state. The
-runtime is synchronous and does not provide per-agent todo namespaces or
-concurrent setup isolation. New code must not imply that these values are
-thread-safe or session-local without adding an explicit design and tests.
+agent boundary is synchronous and does not provide per-agent todo namespaces or
+concurrent setup isolation. The private MCP loop may touch only its runtime's
+connection/lock/future state; it must not mutate these shared registries or
+prompt globals. New code must not imply that module globals are thread-safe or
+session-local without adding an explicit design and tests.

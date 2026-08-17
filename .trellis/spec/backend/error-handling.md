@@ -11,6 +11,8 @@ an established handler.
 | --- | --- | --- |
 | `run_read`, `run_write`, `run_edit`, `run_glob` | Catch `Exception` and return `Error: <message>`. | `tools.py`, `run_read` through `run_glob` |
 | `run_bash` timeout | Catch `subprocess.TimeoutExpired` and return `Error: Timeout (120s)`. | `tools.py`, `run_bash` |
+| MCP call timeout | Return `Error: Timeout (<configured-seconds>s)` without raw SDK details; the ReAct loop recognizes any positive finite numeric seconds. | `mcp_runtime.py`, MCP handler; `agent.py`, `_is_timeout_error` |
+| MCP SDK/error result | Return a bounded redacted `Error: MCP ...` string; never expose transport exceptions, headers, env, arguments, or binary bodies. | `mcp_runtime.py`, result normalization/invocation |
 | Shell nonzero exit | Merge stdout and stderr and return the text; there is no separate exit-code error. | `tools.py`, `run_bash` |
 | Unknown model-selected tool | Return structured `is_error=True` JSON with `code="unknown_tool"` and message `Tool is not registered`. | `agent.py`, `_agent_loop` |
 | Permission denial | Return `Permission denied by deny list` or `Permission denied by user` as a blocked tool result. | `hooks.py`, `permission_hook` |
@@ -31,6 +33,10 @@ an established handler.
   source marker before it reaches the loop; a supplied `ConversationContext`
   may apply the same bound to other successful handlers. Never apply this
   success truncator to a structured failure envelope.
+- MCP handlers are synchronous adapters over a private async runtime. Expected
+  startup, discovery, call, timeout, and transport failures must become bounded
+  diagnostics or `Error: ...` results; they must not escape and terminate the
+  CLI. Do not include raw SDK exception text in either surface.
 - If introducing a typed exception or a new result envelope, document the
   changed contract and update the loop plus tests together. Do not mix a new
   exception convention into one handler only.
@@ -74,6 +80,9 @@ tests rather than merely rewording this document.
   output is returned.
 - Catching all exceptions around the entire agent loop without deciding how
   message history, hooks, and retries should behave.
+- Treating every string that begins with `Error: Timeout (` as retryable without
+  validating a positive finite numeric seconds value.
+- Returning an MCP SDK exception or remote binary payload verbatim.
 
 ## ReAct Execution Contract
 
@@ -139,7 +148,7 @@ use `output_size=0`.
 | String blocker | `hook_blocked` | no handler | false |
 | Custom `HookBlock(..., True)` | its `code` | no handler | true, once |
 | Pre/Post/handler exception | corresponding code | batch abort | false |
-| Exact timeout text | `timeout` | Post hook already ran | true, once |
+| `Error: Timeout (<positive finite number>s)` | `timeout` | Post hook already ran | true, once |
 | Other leading `Error:` | `tool_error` | Post hook already ran | false |
 | Reused ID/fingerprint | `duplicate_call` | no handler | false |
 | Later block after any failure | `batch_aborted` | no validation/hooks | false |
@@ -149,6 +158,11 @@ the second attempt reports `retryable=false` regardless of its outcome because
 the fingerprint is then closed. The same `tool_use_id` is always rejected within one loop invocation. Invalid
 `max_iterations` values, including booleans, raise `ValueError` before setup or
 the first model request.
+
+The timeout grammar intentionally accepts both the built-in
+`Error: Timeout (120s)` and configured MCP values such as
+`Error: Timeout (2.5s)`. Zero, negative, non-finite, malformed, or suffixed
+variants remain ordinary `tool_error` results.
 
 ### 5. Good / Base / Bad Cases
 

@@ -91,6 +91,9 @@ one-shot ID. A `.env` entry uses the root-directory form
   handlers are bounded before becoming model-visible and carry a source and
   omitted-character marker. Existing `Error:` strings and structured failure
   envelopes are not passed through the success truncator.
+- MCP text/structured/multimodal results are already normalized and bounded
+  inside `mcp_runtime.py` before its synchronous handler returns. Never collect
+  an unbounded external result and rely only on the later context truncator.
 - Session JSON is versioned, written through a same-directory temporary file,
   flushed, and atomically replaced. Session paths remain inside the store root.
 - If the new session file is absent, the CLI may read the matching legacy file

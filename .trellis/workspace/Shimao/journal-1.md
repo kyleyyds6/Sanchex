@@ -94,3 +94,25 @@ Moved Sanchex session state to a configurable .sanchex runtime root, added legac
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: Bounded multi-agent subtask orchestration
+
+**Date**: 2026-08-17
+**Task**: Bounded multi-agent subtask orchestration
+**Branch**: `master`
+
+### Summary
+
+Implemented bounded single, ordered parallel, and chain subtask orchestration with strict leaf tool policies, recursion and resource limits, cooperative deadlines, bounded audit/output contracts, regression tests, and synchronized backend specifications.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `12d71f2` | (see git log) |
+| `7e0be5f` | (see git log) |
+
+### Status
+
+[OK] **Completed**

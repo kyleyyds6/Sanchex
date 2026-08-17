@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
+- **Total Sessions**: 6
 - **Last Active**: 2026-08-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~118 | Active |
+| `journal-1.md` | ~142 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-08-17 | MCP, Skill Loading, and Structured Memory | `39c2515`, `18b1723`, `f29f09b`, `b353fde` | `master` |
 | 5 | 2026-08-17 | Bounded multi-agent subtask orchestration | `12d71f2`, `7e0be5f` | `master` |
 | 4 | 2026-08-17 | Configure Sanchex runtime directory | `83ff638`, `5a4173a` | `master` |
 | 3 | 2026-08-17 | Implement long-session context management | `eb9ce1d`, `a7f90b3` | `master` |

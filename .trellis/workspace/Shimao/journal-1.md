@@ -116,3 +116,27 @@ Implemented bounded single, ordered parallel, and chain subtask orchestration wi
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: MCP, Skill Loading, and Structured Memory
+
+**Date**: 2026-08-17
+**Task**: MCP, Skill Loading, and Structured Memory
+**Branch**: `master`
+
+### Summary
+
+Implemented reviewed cross-session memory plus bounded MCP server discovery, tool invocation, timeout control, and on-demand local skill indexing/loading; added complete tests and backend contracts.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `39c2515` | (see git log) |
+| `18b1723` | (see git log) |
+| `f29f09b` | (see git log) |
+| `b353fde` | (see git log) |
+
+### Status
+
+[OK] **Completed**

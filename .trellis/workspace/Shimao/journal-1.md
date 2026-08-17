@@ -140,3 +140,36 @@ Implemented reviewed cross-session memory plus bounded MCP server discovery, too
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: Refactor Sanchex runtime structure
+
+**Date**: 2026-08-17
+**Task**: Refactor Sanchex runtime structure
+**Branch**: `master`
+
+### Summary
+
+Moved the runtime into a canonical capability package, introduced independent main and subagent loops and explicit tool registries, split stable CLI/context/memory/MCP/orchestration concerns, preserved legacy module identity, and updated architecture specs.
+
+### Main Changes
+
+- Added the canonical sanchex package with compatibility entrypoints.
+- Separated MainAgent and Subagent control flow and tool availability.
+- Documented the new ownership and dependency contracts.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `151388e` | (see git log) |
+| `7d3bf99` | (see git log) |
+
+### Testing
+
+- [OK] 157 unittest cases passed.
+- [OK] 48 canonical modules passed static import-cycle validation.
+
+### Status
+
+[OK] **Completed**

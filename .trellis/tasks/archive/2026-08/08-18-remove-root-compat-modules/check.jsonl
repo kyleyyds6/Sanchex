@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/index.md","reason":"Full backend quality gate and authoritative test command."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Verify package-only repository shape and canonical import guidance remain consistent."}
+{"file":".trellis/spec/backend/runtime-architecture.md","reason":"Verify compatibility contracts and tests are fully updated after removing the shims."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Repository-wide test, isolation, and validation expectations for final review."}

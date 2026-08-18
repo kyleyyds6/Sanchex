@@ -3,15 +3,13 @@
 ## Repository Shape
 
 The backend is a single-repository Python runtime whose canonical code lives in
-the root-level `sanchex/` package. There is no `src/` install requirement,
-route directory, service directory, ORM directory, or migration tree. Root
-Python modules are compatibility aliases and must not regain implementation
-ownership.
+the root-level `sanchex/` package. The repository root contains no Python
+modules; `python -m sanchex` is the supported CLI entry point. There is no
+`src/` install requirement, route directory, service directory, ORM directory,
+or migration tree.
 
 ```text
 .
-├── main.py                    # legacy CLI entry
-├── agent.py ... tools.py      # legacy module-identity aliases
 ├── sanchex/
 │   ├── __main__.py
 │   ├── app.py                 # composition root and interactive loop
@@ -64,15 +62,13 @@ recursively.
 | `sanchex/tools/` | Tool implementations, `ToolDefinition`, and separately declared main/subagent registries. |
 | `sanchex/hooks/` | Lifecycle callback registry, setup guard, permission policy, console output, and stop summaries. |
 | `sanchex/skills/` | Ordered multi-root Skill discovery, bounded indexing/search, and chunked loading. |
-| Root `*.py` modules | Compatibility module aliases. They may forward entry or identity but must not contain a second implementation. |
 | `tests/` | Standard-library `unittest` cases split by runtime area. |
 
 ## Import Direction
 
-- Repository-controlled consumers, including `sanchex/` modules, ordinary
-  tests, and documentation examples, import canonical `sanchex.*` names. Root
-  module names are reserved for the forwarding shims and the dedicated
-  compatibility assertions in `tests/test_package_structure.py`.
+- Repository-controlled consumers, including `sanchex/` modules, tests, and
+  documentation examples, import canonical `sanchex.*` names. Do not add
+  repository-root Python entry points or forwarding modules.
 - Tests may import stable public values from a capability package facade, but a
   mock or monkeypatch must target the concrete canonical module where runtime
   code looks up the mutable collaborator.
@@ -116,5 +112,6 @@ Good local boundaries are `MainAgent.run(MainTurn)`,
 `MCPRuntime`. `ToolDefinition` keeps each schema and handler together, while
 the two registry builders decide availability independently. Avoid putting
 terminal prompts in either loop, parsing JSONL in the app/context package,
-importing the app from a reusable module, sharing a loop through mode flags, or
-adding a tool schema without its handler.
+importing the app from a reusable module, adding repository-root Python
+modules, sharing a loop through mode flags, or adding a tool schema without its
+handler.

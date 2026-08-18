@@ -1,16 +1,16 @@
 # Sanchex Backend Guidelines
 
-Sanchex is a synchronous Python coding agent. Its canonical runtime lives in
-the root-level `sanchex/` package, compatibility modules live at the repository
-root, and standard-library tests live under `tests/`. These guidelines describe
-the behavior and boundaries that exist in this repository; they are not a
-proposal for a web-service architecture.
+Sanchex is a synchronous Python coding agent. Its supported runtime modules and
+CLI entry point live in the root-level `sanchex/` package, while standard-library
+tests live under `tests/`. These guidelines describe the behavior and boundaries
+that exist in this repository; they are not a proposal for a web-service
+architecture.
 
 ## Guidelines Index
 
 | Guide | Use it for |
 | --- | --- |
-| [Directory Structure](./directory-structure.md) | Capability packages, compatibility modules, test placement, imports, and naming. |
+| [Directory Structure](./directory-structure.md) | Capability packages, package-only entry points, test placement, imports, and naming. |
 | [Runtime Architecture](./runtime-architecture.md) | Model/tool flow, lifecycle hooks, setup, skills, and subagents. |
 | [Context Management](./context-management.md) | Request budgets, summaries, tool output limits, file events, and session recovery. |
 | [Structured Memory](./structured-memory.md) | Cross-session memory events, review lifecycle, retrieval, provenance, and prompt injection. |

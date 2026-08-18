@@ -33,9 +33,9 @@ bounded argument-key names. External tools may receive authentication material
 or arbitrary user data in values, so the normal value preview is forbidden for
 that namespace.
 
-When adding a hook, preserve the registration order in `hooks.py`: permission
-policy currently runs before `log_hook`, and `PostToolUse` warnings run after the
-handler has produced its result.
+When adding a hook, preserve the registration order in
+`sanchex/hooks/runtime.py`: permission policy currently runs before `log_hook`,
+and `PostToolUse` warnings run after the handler has produced its result.
 
 ## What Not To Log
 

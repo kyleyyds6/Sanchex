@@ -10,14 +10,10 @@ python -m pip install -r requirements.txt
 python -m sanchex
 ```
 
-Existing integrations may continue to use `python main.py`. It is a
-compatibility launcher that dispatches to the same `sanchex.app` entry point.
-
 ## Architecture
 
-The canonical implementation lives in the `sanchex/` package. Root modules
-such as `agent.py`, `tools.py`, and `memory_store.py` are compatibility aliases
-for existing imports; new code should import from the capability packages.
+The implementation and supported Python import surface live in the `sanchex/`
+package. Import runtime capabilities from their canonical package modules.
 
 Main-agent and subagent execution are deliberately independent. Each owns its
 own loop, run state, lifecycle ordering, and tool execution state. They share

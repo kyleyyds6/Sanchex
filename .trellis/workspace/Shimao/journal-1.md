@@ -195,3 +195,25 @@ Migrated repository-controlled tests to canonical sanchex imports, added an AST 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 9: Remove root compatibility modules
+
+**Date**: 2026-08-18
+**Task**: Remove root compatibility modules
+**Branch**: `master`
+
+### Summary
+
+Removed 13 repository-root compatibility modules, made sanchex the only supported Python surface, updated structure tests and current documentation/specs, and verified all 156 tests.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `586434f` | (see git log) |
+| `8119a89` | (see git log) |
+
+### Status
+
+[OK] **Completed**

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 8
+- **Total Sessions**: 9
 - **Last Active**: 2026-08-18
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~197 | Active |
+| `journal-1.md` | ~219 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 9 | 2026-08-18 | Remove root compatibility modules | `586434f`, `8119a89` | `master` |
 | 8 | 2026-08-18 | Migrate tests and external callers | `7426a62`, `f0086fe` | `master` |
 | 7 | 2026-08-17 | Refactor Sanchex runtime structure | `151388e`, `7d3bf99` | `master` |
 | 6 | 2026-08-17 | MCP, Skill Loading, and Structured Memory | `39c2515`, `18b1723`, `f29f09b`, `b353fde` | `master` |
